@@ -9,6 +9,9 @@ class FolderPair {
   FolderPair({
     required this.id,
     required this.account,
+    this.sourceAccount,
+    String? targetAccount,
+    bool toDevice = false,
     required this.name,
     required this.folder,
     required this.remote,
@@ -18,14 +21,25 @@ class FolderPair {
     this.uploadConcurrency = defaultUploadConcurrency,
     this.schedule,
     this.revision = '',
-  });
+  }) : targetAccount = toDevice ? null : (targetAccount ?? account);
 
   /// Files sent at once. One at a time leaves the connection idle while the
   /// next file is copied out of the library and checksummed.
   static const defaultUploadConcurrency = 3;
 
   final String id;
+
+  /// The account that owns this rule's state: the target when files are
+  /// uploaded, or the source when they are downloaded to the device.
   final String account;
+
+  /// The account the files come from, or null when they come from a device
+  /// folder.
+  final String? sourceAccount;
+
+  /// The account the files go to, or null when they go to the device. Defaults
+  /// to [account], which is how upload rules were always written.
+  final String? targetAccount;
   final String name;
   final DeviceFolder folder;
   final List<String> remote;
@@ -54,6 +68,8 @@ class FolderPair {
   Map<String, Object?> toJson() => {
     'id': id,
     'account': account,
+    'sourceAccount': sourceAccount,
+    'targetAccount': targetAccount,
     'name': name,
     'token': folder.token,
     'folderName': folder.name,
@@ -71,6 +87,12 @@ class FolderPair {
   factory FolderPair.fromJson(Map<String, dynamic> value) => FolderPair(
     id: value['id'] as String,
     account: value['account'] as String,
+    sourceAccount: value['sourceAccount'] as String?,
+    // An explicit null means the device; a missing key means an upload to
+    // [account], as rules written before targets existed.
+    targetAccount: value['targetAccount'] as String?,
+    toDevice:
+        value.containsKey('targetAccount') && value['targetAccount'] == null,
     name: value['name'] as String,
     folder: DeviceFolder(
       value['token'] as String,
