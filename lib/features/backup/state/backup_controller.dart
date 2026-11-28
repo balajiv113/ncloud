@@ -604,12 +604,16 @@ class BackupController extends ChangeNotifier {
     foreground: () => true,
     accountKey: () => _accountKey,
     onChanged: () {},
+    signedInAccount: _signedInAccountFor,
   );
 
   /// Whether [pair]'s files can be removed from the phone from here: photos
   /// and videos, not arbitrary folders.
   bool canRemoveFromPhone(FolderPair pair) =>
       pair.folder.kind != DeviceSourceKind.folder && access is RemovableAccess;
+
+  /// The signed-in account with [key], for a rule whose files come from it.
+  Account? _signedInAccountFor(String key) => _signedInFor(key);
 
   /// The signed-in account that owns [key], or null if it is not signed in.
   Account? _signedInFor(String key) {
@@ -710,6 +714,7 @@ class BackupController extends ChangeNotifier {
       onChanged: _notify,
       progress: progress,
       prepareExecution: prepareExecution,
+      signedInAccount: _signedInAccountFor,
       onBackgroundPause: () => _stopBatch = true,
     );
     activeId = pair.id;

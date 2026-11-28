@@ -4,7 +4,9 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../platform/sync_background.dart';
+import 'account_transfer.dart';
 import 'adaptive_limit.dart';
+import '../model/backup_route.dart';
 import 'sync_engine.dart';
 import '../platform/device_library.dart';
 import 'backup_preview.dart';
@@ -44,7 +46,12 @@ class SyncRunner {
     this.headless = false,
     this.prepareExecution,
     this.onBackgroundPause,
+    this.signedInAccount,
   }) : progress = progress ?? SyncProgress();
+
+  /// Finds a signed-in account by key, for rules whose files come from another
+  /// account.
+  final Account? Function(String key)? signedInAccount;
 
   final CloudBackend client;
   final FolderAccess access;
@@ -168,16 +175,20 @@ class SyncRunner {
           });
           _backgroundActive = true;
         }
-        await SyncEngine(
-          client: client,
-          access: access,
-          journal: journal,
-          progress: progress,
-          check: _check,
-          onChanged: onChanged,
-          maxUploads: AdaptiveLimit.deviceMax,
-          prefetch: 3,
-        ).run(session, pair);
+        if (routeOf(pair) == BackupRoute.accountToAccount) {
+          await _transferAccountToAccount(session, pair);
+        } else {
+          await SyncEngine(
+            client: client,
+            access: access,
+            journal: journal,
+            progress: progress,
+            check: _check,
+            onChanged: onChanged,
+            maxUploads: AdaptiveLimit.deviceMax,
+            prefetch: 3,
+          ).run(session, pair);
+        }
         pair.lastRun = DateTime.now();
         await journal.completed(pair.id, pair.lastRun!);
         progress.phase = progress.problems == 0
@@ -207,6 +218,30 @@ class SyncRunner {
       _backgroundActive = _backgroundRequested = false;
     }
     return SyncRunResult(state);
+  }
+
+  /// Copies the source account's photos into the target account through the
+  /// device. A source that is not signed in stops the run with a message.
+  Future<void> _transferAccountToAccount(
+    Account target,
+    FolderPair pair,
+  ) async {
+    final source = signedInAccount?.call(pair.sourceAccount!);
+    if (source == null) {
+      throw StateError(
+        'Sign in to the account this backup copies from before it can run.',
+      );
+    }
+    progress.phase = 'Copying from another account';
+    final result = await AccountTransfer(client: client).run(
+      source: source,
+      sourcePath: pair.remote,
+      target: target,
+      targetPath: pair.cloudRoot,
+    );
+    progress
+      ..transferred = result.copied
+      ..failed = result.failed;
   }
 
   Future<void> _stopBackground() async {
