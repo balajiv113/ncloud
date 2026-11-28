@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/core/cloud/cloud_backend.dart';
+import 'package:ncloud/providers/immich/immich_backend.dart';
 import 'package:ncloud/providers/immich/immich_client.dart';
 
 /// Runs against a real Immich server. Set IMMICH_LIVE=true, IMMICH_URL and
@@ -48,4 +50,29 @@ void main() {
     final bucket = await client.timelineBucket('2025-11-01');
     expect(bucket.ids, contains(id));
   }, skip: live ? false : 'set IMMICH_LIVE=true to run against a live server');
+
+  test(
+    'the adapter signs in, pages the timeline, and previews a photo on the live server',
+    () async {
+      final backend = ImmichBackend();
+      addTearDown(backend.close);
+      final account = await backend.authenticate(
+        Uri.parse(url),
+        'admin@ncloud.test',
+        key,
+      );
+      final page = await backend.timeline(
+        account,
+        const TimelineQuery.page(limit: 5),
+      );
+      expect(page!.items, isNotEmpty);
+      final previews = await backend.previews(
+        account,
+        page.items!.take(1).toList(),
+      );
+      expect(previews.single, isNotNull);
+      expect(previews.single!.length, greaterThan(0));
+    },
+    skip: live ? false : 'set IMMICH_LIVE=true to run against a live server',
+  );
 }

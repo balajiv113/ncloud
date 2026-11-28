@@ -3,12 +3,22 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
-/// One month of the Immich timeline: its asset ids in newest-first order.
+/// One month of the Immich timeline, in newest-first order. The server sends
+/// these as parallel columns; each list here is one column.
 class ImmichBucket {
-  const ImmichBucket(this.timeBucket, this.ids);
+  const ImmichBucket({
+    required this.timeBucket,
+    required this.ids,
+    this.isImage = const [],
+    this.isFavorite = const [],
+    this.fileCreatedAt = const [],
+  });
 
   final String timeBucket;
   final List<String> ids;
+  final List<bool> isImage;
+  final List<bool> isFavorite;
+  final List<String> fileCreatedAt;
 }
 
 /// The Immich API calls the adapter makes, authenticated with an API key. Only
@@ -60,9 +70,58 @@ class ImmichClient {
               'size': 'MONTH',
             })
             as Map<String, dynamic>;
-    return ImmichBucket(timeBucket, [
-      for (final id in body['id'] as List<dynamic>) id as String,
-    ]);
+    List<T> column<T>(String name) => [
+      for (final value in (body[name] as List<dynamic>? ?? const []))
+        value as T,
+    ];
+    return ImmichBucket(
+      timeBucket: timeBucket,
+      ids: column<String>('id'),
+      isImage: column<bool>('isImage'),
+      isFavorite: column<bool>('isFavorite'),
+      fileCreatedAt: column<String>('fileCreatedAt'),
+    );
+  }
+
+  /// The signed-in user, as the server sends them.
+  Future<Map<String, dynamic>> me() async =>
+      await _json('/users/me', const {}) as Map<String, dynamic>;
+
+  /// One asset's details, as the server sends them.
+  Future<Map<String, dynamic>> asset(String id) async =>
+      await _json('/assets/$id', const {}) as Map<String, dynamic>;
+
+  /// Sets or clears the favorite flag on [ids].
+  Future<void> setFavorite(List<String> ids, {required bool value}) async {
+    await _send('PUT', '/assets', {'ids': ids, 'isFavorite': value});
+  }
+
+  /// Moves [ids] to the server's trash.
+  Future<void> trash(List<String> ids) async {
+    await _send('DELETE', '/assets', {'ids': ids, 'force': false});
+  }
+
+  /// The URL of an asset's original, for a player that sends the API key.
+  Uri originalUri(String id) => _uri('/assets/$id/original', const {});
+
+  /// The API key header, for players and downloads that need it.
+  Map<String, String> get authHeaders => _headers;
+
+  Future<void> _send(
+    String method,
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final request = http.Request(method, _uri(path, const {}))
+      ..headers.addAll(_headers)
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode(body);
+    final response = await http.Response.fromStream(
+      await _transport.send(request),
+    );
+    if (response.statusCode < 200 || response.statusCode > 299) {
+      throw ImmichException(response.statusCode, path);
+    }
   }
 
   Future<Uint8List> thumbnail(String id) =>
