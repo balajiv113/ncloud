@@ -171,6 +171,12 @@ class AppController extends ChangeNotifier implements StatusSink {
       readAccess: NativeFolderAccess.new,
       client: client,
       account: () => account,
+      signedInAccount: (key) {
+        for (final saved in _accounts.accounts) {
+          if (saved.storageKey == key) return saved;
+        }
+        return null;
+      },
       journal: journal,
       scheduler: Platform.isAndroid
           ? AndroidBackupScheduler()
