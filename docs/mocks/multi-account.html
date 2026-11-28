@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ncloud multi-account mocks</title>
+<style>
+  :root { --ink:#1a1f24; --muted:#6b7480; --line:#e3e7ec; --bg:#f5f8fb; --accent:#2f6288; --chip:#d7e8f5; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:32px; background:#e9edf2; font-family:-apple-system,"Inter",Helvetica,Arial,sans-serif; color:var(--ink); }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.lead { margin:0 0 24px; color:var(--muted); font-size:14px; }
+  .row { display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start; }
+  .label { font-size:13px; font-weight:600; margin:0 0 8px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .phone { width:300px; height:620px; background:var(--bg); border-radius:34px; border:10px solid #1d2228; overflow:hidden; position:relative; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .status { height:30px; display:flex; justify-content:space-between; align-items:center; padding:0 22px; font-size:12px; font-weight:600; background:var(--bg); }
+  .appbar { padding:6px 16px 10px; display:flex; justify-content:space-between; align-items:center; }
+  .appbar b { font-size:20px; letter-spacing:-.02em; }
+  .avatar { width:32px; height:32px; border-radius:50%; background:var(--chip); color:var(--accent); font-weight:700; display:flex; align-items:center; justify-content:center; font-size:13px; }
+  .sub { font-size:12px; color:var(--muted); padding:0 16px 8px; }
+  .chips { display:flex; gap:6px; padding:0 16px 10px; overflow:hidden; }
+  .chip { font-size:11px; padding:4px 9px; border-radius:99px; background:#fff; border:1px solid var(--line); white-space:nowrap; }
+  .chip.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:2px; padding:0 2px; }
+  .tile { aspect-ratio:1; position:relative; border-radius:2px; }
+  .badge { position:absolute; left:4px; bottom:4px; width:16px; height:16px; border-radius:50%; font-size:9px; font-weight:700; color:#fff; display:flex; align-items:center; justify-content:center; }
+  .nc { background:#0082c9; } .im { background:#4250af; } .ph { background:#3d8c5a; } .gp { background:#d93025; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:#fff; border-radius:20px 20px 0 0; padding:14px 16px 22px; box-shadow:0 -8px 24px rgba(0,0,0,.12); }
+  .grab { width:40px; height:4px; background:#d0d6dd; border-radius:4px; margin:0 auto 12px; }
+  .acct { display:flex; align-items:center; gap:12px; padding:10px 4px; border-bottom:1px solid var(--line); font-size:14px; }
+  .acct:last-child { border-bottom:none; }
+  .acct .dot { width:34px; height:34px; border-radius:10px; color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:13px; flex-shrink:0; }
+  .acct small { display:block; color:var(--muted); font-size:12px; margin-top:2px; }
+  .acct .check { margin-left:auto; color:var(--accent); font-weight:700; }
+  .btn { display:block; text-align:center; padding:11px; border-radius:12px; background:var(--accent); color:#fff; font-weight:600; font-size:14px; margin-top:12px; }
+  .btn.ghost { background:#fff; color:var(--accent); border:1px solid var(--line); }
+  .field { border:1px solid var(--line); border-radius:12px; padding:11px 12px; font-size:14px; color:var(--muted); background:#fff; margin-top:10px; }
+  .field.filled { color:var(--ink); }
+  .note { font-size:12px; color:var(--muted); line-height:1.4; margin-top:10px; }
+  .list { background:#fff; border-radius:14px; border:1px solid var(--line); margin:10px 14px; overflow:hidden; }
+  .li { display:flex; align-items:center; gap:10px; padding:12px 14px; border-bottom:1px solid var(--line); font-size:14px; }
+  .li:last-child { border-bottom:none; }
+  .li .ic { width:28px; height:28px; border-radius:8px; background:var(--chip); display:flex; align-items:center; justify-content:center; font-size:14px; }
+  .li small { display:block; color:var(--muted); font-size:12px; }
+  .li .tag { margin-left:auto; font-size:11px; color:var(--muted); }
+  .dock { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:#fff; border:1px solid var(--line); border-radius:99px; padding:8px 16px; display:flex; gap:22px; font-size:12px; box-shadow:0 4px 12px rgba(0,0,0,.08); }
+  .dock .on { color:var(--accent); font-weight:700; }
+  .empty { text-align:center; padding:40px 24px; color:var(--muted); font-size:14px; }
+  .empty b { display:block; color:var(--ink); font-size:16px; margin-bottom:6px; }
+  .hint { font-size:12px; color:#8a939e; margin-top:6px; }
+  .caption { font-size:12px; color:var(--muted); max-width:300px; margin-top:12px; line-height:1.45; }
+</style>
+</head>
+<body>
+<h1>ncloud: multi-account mocks</h1>
+<p class="lead">Mock screens for the proposed model. Local library is the default. Accounts are added on demand, and the timeline combines every connected source. Badges show where each item lives. These are static designs, not implemented screens.</p>
+
+<div class="row">
+
+  <!-- 1. Default: local library only -->
+  <div>
+    <p class="label">1 · First launch (no account)</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+      <div class="appbar"><b>ncloud</b><div class="avatar">+</div></div>
+      <div class="chips"><span class="chip on">All</span><span class="chip">Phone</span></div>
+      <div class="grid">
+        <div class="tile" style="background:#c9d8e6"></div><div class="tile" style="background:#e6c9c2"></div><div class="tile" style="background:#d4e6c9"></div>
+        <div class="tile" style="background:#e6dcc9"></div><div class="tile" style="background:#c9cfe6"></div><div class="tile" style="background:#e6c9e0"></div>
+        <div class="tile" style="background:#cfe6e4"></div><div class="tile" style="background:#e6e0c9"></div><div class="tile" style="background:#d9c9e6"></div>
+      </div>
+      <div class="dock"><span class="on">Photos</span><span>Albums</span><span>Map</span></div>
+    </div>
+    <p class="caption">The app opens on your phone's library. Nothing is connected or uploaded until you add an account.</p>
+  </div>
+
+  <!-- 2. Account switcher -->
+  <div>
+    <p class="label">2 · Account switcher</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+      <div class="appbar"><b>ncloud</b><div class="avatar">B</div></div>
+      <div class="grid" style="opacity:.35">
+        <div class="tile" style="background:#c9d8e6"></div><div class="tile" style="background:#e6c9c2"></div><div class="tile" style="background:#d4e6c9"></div>
+        <div class="tile" style="background:#e6dcc9"></div><div class="tile" style="background:#c9cfe6"></div><div class="tile" style="background:#e6c9e0"></div>
+      </div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <div class="acct"><div class="dot" style="background:#3d8c5a">PH</div><div>Phone library<small>On this device · 8,412 items</small></div><span class="check">✓</span></div>
+        <div class="acct"><div class="dot" style="background:#0082c9">NC</div><div>Home Nextcloud<small>cloud.example.com · 12,930 items</small></div><span class="check">✓</span></div>
+        <div class="acct"><div class="dot" style="background:#4250af">IM</div><div>Immich<small>photos.example.net · syncing…</small></div><span class="check">✓</span></div>
+        <div class="acct"><div class="dot" style="background:#d93025">G</div><div>Google imports<small>Picked items only · 46</small></div><span class="check" style="color:#aab2bb">○</span></div>
+        <div class="btn ghost">+ Add account</div>
+      </div>
+    </div>
+    <p class="caption">Each source shows what it contains. Turning a source off hides it from every view without signing out.</p>
+  </div>
+
+  <!-- 3. Aggregated timeline -->
+  <div>
+    <p class="label">3 · Combined timeline</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+      <div class="appbar"><b>ncloud</b><div class="avatar">B</div></div>
+      <div class="sub">All sources · 3 connected</div>
+      <div class="chips"><span class="chip on">All</span><span class="chip">Phone</span><span class="chip">Nextcloud</span><span class="chip">Immich</span></div>
+      <div class="sub" style="padding-top:4px">Today</div>
+      <div class="grid">
+        <div class="tile" style="background:#c9d8e6"><span class="badge ph">P</span></div>
+        <div class="tile" style="background:#e6c9c2"><span class="badge nc">N</span></div>
+        <div class="tile" style="background:#d4e6c9"><span class="badge im">I</span></div>
+        <div class="tile" style="background:#e6dcc9"><span class="badge ph">P</span></div>
+        <div class="tile" style="background:#c9cfe6"><span class="badge nc">N</span></div>
+        <div class="tile" style="background:#e6c9e0"><span class="badge im">I</span></div>
+      </div>
+      <div class="dock"><span class="on">Photos</span><span>Albums</span><span>Drive</span></div>
+    </div>
+    <p class="caption">Each tile carries a badge for its source. Duplicates across sources show once, with every source listed in the viewer.</p>
+  </div>
+
+  <!-- 4. Filtered to one source; Drive hidden for Immich -->
+  <div>
+    <p class="label">4 · One source, Drive hidden</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+      <div class="appbar"><b>Immich</b><div class="avatar">B</div></div>
+      <div class="sub">photos.example.net · Photos only</div>
+      <div class="chips"><span class="chip">All sources</span><span class="chip on">Immich</span></div>
+      <div class="grid">
+        <div class="tile" style="background:#d4e6c9"></div><div class="tile" style="background:#c9d8e6"></div><div class="tile" style="background:#e6c9c2"></div>
+        <div class="tile" style="background:#c9cfe6"></div><div class="tile" style="background:#e6c9e0"></div><div class="tile" style="background:#e6dcc9"></div>
+      </div>
+      <div class="dock"><span class="on">Photos</span><span>Albums</span><span>Map</span></div>
+    </div>
+    <p class="caption">Sources without files do not show a Drive tab. Google Photos only shows items you picked, and says so.</p>
+  </div>
+
+  <!-- 5. Add account flow -->
+  <div>
+    <p class="label">5 · Add account</p>
+    <div class="phone">
+      <div class="status"><span>9:41</span><span>●●● ▮</span></div>
+      <div class="appbar"><b>Add account</b><div class="avatar">×</div></div>
+      <div class="list">
+        <div class="li"><div class="ic">☁</div><div>Nextcloud<small>Files and photos</small></div><span class="tag">›</span></div>
+        <div class="li"><div class="ic">🖼</div><div>Immich<small>Photos only</small></div><span class="tag">›</span></div>
+        <div class="li"><div class="ic">G</div><div>Google Photos<small>Pick items to import</small></div><span class="tag">›</span></div>
+        <div class="li"><div class="ic">▲</div><div>Google Drive<small>Files, needs review</small></div><span class="tag">›</span></div>
+      </div>
+      <div style="padding:0 14px"><div class="field filled">https://photos.example.net</div><div class="field">Username</div><div class="btn">Connect</div><div class="note">Credentials stay on this device. The server address is checked before anything is saved.</div></div>
+    </div>
+    <p class="caption">Adding an account asks for only what that provider needs. Each one has its own sign-in and its own review status.</p>
+  </div>
+
+</div>
+</body>
+</html>
