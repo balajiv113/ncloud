@@ -25,6 +25,7 @@ dependencies:
   ncloud_folder_access:
     path: packages/ncloud_folder_access
   material_ui: ^1.11.1
+  archive: ^4.7.1
 
 dev_dependencies:
   flutter_test:
