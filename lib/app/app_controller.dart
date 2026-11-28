@@ -34,6 +34,7 @@ import '../core/thumbnails/thumbnail_prefetcher.dart';
 import '../core/thumbnails/thumbnail_repository.dart';
 import '../core/cloud/cloud_backend.dart';
 import '../features/backup/background/android_backup.dart';
+import '../features/account/account_registry.dart';
 import '../features/account/session_store.dart';
 import '../features/backup/background/ios_album_backup.dart';
 export '../features/account/session_store.dart';
@@ -66,6 +67,11 @@ class AppController extends ChangeNotifier implements StatusSink {
   final bool pathlessTimeline;
 
   final SessionStore store;
+
+  late final AccountRegistry _accounts = AccountRegistry(
+    backend: client,
+    store: store,
+  );
   final CloudBackend client;
 
   /// Optional persistent cache; tests run purely in memory without it.
@@ -479,7 +485,8 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// Saves a newly accepted account and prepares its library.
   Future<void> _signedIn(Account result) async {
     if (account != null) await backup.disconnect();
-    await store.write(result.encode());
+    await _accounts.add(result);
+    await _accounts.setActive(result.storageKey);
     account = result;
     setSyncForeground(true);
     target = const TimelineTarget();
@@ -695,7 +702,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (account case final session?) {
       final updated = session.withPhotoRoot(path);
       try {
-        await store.write(updated.encode());
+        await _accounts.add(updated);
       } catch (e) {
         error = 'Could not save your photo source. ${errorMessage(e)}';
         notifyListeners();

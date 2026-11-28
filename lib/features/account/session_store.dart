@@ -1,7 +1,13 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-abstract interface class SessionStore {
+import 'account_registry.dart';
+
+/// The saved accounts. The value holds the account registry, and data saved by
+/// the single-account app is read as one account.
+abstract interface class SessionStore implements AccountStore {
+  @override
   Future<String?> read();
+  @override
   Future<void> write(String value);
   Future<void> clear();
 }

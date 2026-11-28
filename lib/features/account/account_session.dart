@@ -4,6 +4,7 @@ import '../../app/status_sink.dart';
 import '../../core/cloud/cloud_backend.dart';
 import '../../diagnostics.dart';
 import '../../models.dart';
+import 'account_registry.dart';
 import 'browser_login.dart';
 import 'session_store.dart';
 
@@ -53,9 +54,10 @@ class AccountSession {
     bool current() => !disposed() && version == _version;
     Account? restored;
     try {
-      final saved = await store.read();
+      final registry = AccountRegistry(backend: client, store: store);
+      await registry.load();
       if (!current()) return (account: null, current: false);
-      if (saved != null) restored = client.restoreAccount(saved);
+      restored = registry.active;
     } catch (e) {
       if (current()) {
         status.error =
