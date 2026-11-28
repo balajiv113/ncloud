@@ -12,6 +12,7 @@ class FolderPair {
     this.sourceAccount,
     String? targetAccount,
     bool toDevice = false,
+    this.sourceArchive,
     required this.name,
     required this.folder,
     required this.remote,
@@ -36,6 +37,11 @@ class FolderPair {
   /// The account the files come from, or null when they come from a device
   /// folder.
   final String? sourceAccount;
+
+  /// The Takeout (or similar) export this rule reads its photos from, or null.
+  /// Its media is uploaded to [targetAccount]; the archive itself is never
+  /// uploaded.
+  final String? sourceArchive;
 
   /// The account the files go to, or null when they go to the device. Defaults
   /// to [account], which is how upload rules were always written.
@@ -70,6 +76,7 @@ class FolderPair {
     'account': account,
     'sourceAccount': sourceAccount,
     'targetAccount': targetAccount,
+    'sourceArchive': sourceArchive,
     'name': name,
     'token': folder.token,
     'folderName': folder.name,
@@ -88,6 +95,7 @@ class FolderPair {
     id: value['id'] as String,
     account: value['account'] as String,
     sourceAccount: value['sourceAccount'] as String?,
+    sourceArchive: value['sourceArchive'] as String?,
     // An explicit null means the device; a missing key means an upload to
     // [account], as rules written before targets existed.
     targetAccount: value['targetAccount'] as String?,

@@ -20,6 +20,31 @@ FolderPair _rule({
 );
 
 void main() {
+  test('an export archive uploads its media to an account', () {
+    final rule = FolderPair(
+      id: 'takeout',
+      account: 'a|1',
+      sourceArchive: '/tmp/takeout.zip',
+      name: 'Takeout',
+      folder: const DeviceFolder('takeout', 'Takeout', 'takeout'),
+      remote: const ['Imports'],
+    );
+    expect(routeOf(rule), BackupRoute.archiveToAccount);
+  });
+
+  test('an export archive to the device is not a route', () {
+    final rule = FolderPair(
+      id: 'takeout',
+      account: 'a|1',
+      sourceArchive: '/tmp/takeout.zip',
+      toDevice: true,
+      name: 'Takeout',
+      folder: const DeviceFolder('takeout', 'Takeout', 'takeout'),
+      remote: const ['Imports'],
+    );
+    expect(routeOf(rule), isNull);
+  });
+
   test('a device folder to an account is an upload', () {
     expect(routeOf(_rule(target: 'a|1')), BackupRoute.deviceToAccount);
   });

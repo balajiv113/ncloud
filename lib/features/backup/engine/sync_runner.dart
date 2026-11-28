@@ -4,6 +4,10 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../platform/sync_background.dart';
+import 'dart:io';
+
+import '../archive/archive_upload.dart';
+import '../archive/takeout_archive.dart';
 import 'account_download.dart';
 import 'account_transfer.dart';
 import 'adaptive_limit.dart';
@@ -181,6 +185,8 @@ class SyncRunner {
           await _transferAccountToAccount(session, pair);
         } else if (route == BackupRoute.accountToDevice) {
           await _downloadToDevice(pair);
+        } else if (route == BackupRoute.archiveToAccount) {
+          await _uploadArchive(session, pair);
         } else {
           await SyncEngine(
             client: client,
@@ -243,6 +249,19 @@ class SyncRunner {
       target: target,
       targetPath: pair.cloudRoot,
     );
+    progress
+      ..transferred = result.copied
+      ..failed = result.failed;
+  }
+
+  /// Uploads the photos and videos of the rule's export into the target account.
+  Future<void> _uploadArchive(Account target, FolderPair pair) async {
+    progress.phase = 'Importing from the export';
+    final archive = TakeoutArchive.open(File(pair.sourceArchive!));
+    final result = await ArchiveUpload(
+      client: client,
+      archive: archive,
+    ).run(target: target, targetPath: pair.cloudRoot);
     progress
       ..transferred = result.copied
       ..failed = result.failed;
