@@ -856,7 +856,7 @@ void main() {
     'a run that put files on the server says so; one that did not stays quiet',
     () async {
       var changed = 0;
-      sync.onServerChanged = () => changed++;
+      sync.addServerChangedListener(() => changed++);
       await device.put('a.jpg', 'first');
       final value = await pair();
       await sync.run(value);

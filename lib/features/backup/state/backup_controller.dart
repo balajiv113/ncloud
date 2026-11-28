@@ -102,12 +102,32 @@ class BackupController extends ChangeNotifier {
   bool _stopBatch = false;
   final Set<String> queuedIds = {};
 
-  /// Called after a run that uploaded or moved files, so the screens that show
-  /// the server's files can reload.
-  void Function()? onServerChanged;
+  final List<void Function()> _serverChangedListeners = [];
+  final List<void Function()> _runEndedListeners = [];
 
-  /// Called whenever a run ends, which can change where photos stand.
-  void Function()? onRunEnded;
+  /// Calls [listener] after a run that uploaded or moved files, so the screens
+  /// that show the server's files can reload. Returns a function that removes
+  /// the listener.
+  void Function() addServerChangedListener(void Function() listener) {
+    _serverChangedListeners.add(listener);
+    return () => _serverChangedListeners.remove(listener);
+  }
+
+  /// Calls [listener] whenever a run ends, which can change where photos stand.
+  /// Returns a function that removes the listener.
+  void Function() addRunEndedListener(void Function() listener) {
+    _runEndedListeners.add(listener);
+    return () => _runEndedListeners.remove(listener);
+  }
+
+  /// Runs the server-changed listeners, as after a run that changed the server.
+  @visibleForTesting
+  void notifyServerChanged() {
+    for (final listener in List.of(_serverChangedListeners)) {
+      listener();
+    }
+  }
+
   bool get busy =>
       activeId != null ||
       _batch != null ||
@@ -699,8 +719,10 @@ class BackupController extends ChangeNotifier {
       finished.complete();
       _notify();
       if (!_disposed) {
-        onRunEnded?.call();
-        if (progress.transferred + progress.moved > 0) onServerChanged?.call();
+        for (final listener in List.of(_runEndedListeners)) {
+          listener();
+        }
+        if (progress.transferred + progress.moved > 0) notifyServerChanged();
       }
     }
   }

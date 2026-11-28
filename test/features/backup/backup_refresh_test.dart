@@ -33,12 +33,11 @@ void main() {
     final app = AppController(store: MemoryStore(), client: cloud)
       ..account = fixtures.account;
     addTearDown(app.dispose);
-    expect(app.backup.onServerChanged, isNotNull);
     await app.openFolder(
       CloudFile(path: const ['Backup'], name: 'Backup', isDirectory: true),
     );
     final before = cloud.listings;
-    app.backup.onServerChanged!();
+    app.backup.notifyServerChanged();
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(cloud.listings, greaterThan(before));
   });

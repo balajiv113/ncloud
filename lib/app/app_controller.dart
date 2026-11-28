@@ -51,9 +51,8 @@ class AppController extends ChangeNotifier implements StatusSink {
     BackupController? backupController,
     PhoneTimeline? phoneTimeline,
   }) {
-    _backup = backupController
-      ?..onServerChanged = _backupChangedServer
-      ..onRunEnded = (() => refreshPhone(force: true));
+    if (backupController != null) _subscribeBackup(backupController);
+    _backup = backupController;
     _phone = phoneTimeline;
     cache?.onWriteError = (message) {
       if (_disposed || notice == message) return;
@@ -77,9 +76,20 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// Optional persistent cache; tests run purely in memory without it.
   final LocalCache? cache;
   BackupController? _backup;
-  BackupController get backup => _backup ??= _createBackup()
-    ..onServerChanged = _backupChangedServer
-    ..onRunEnded = (() => refreshPhone(force: true));
+  final List<void Function()> _backupSubscriptions = [];
+  void _subscribeBackup(BackupController backup) {
+    _backupSubscriptions
+      ..add(backup.addServerChangedListener(_backupChangedServer))
+      ..add(backup.addRunEndedListener(() => refreshPhone(force: true)));
+  }
+
+  BackupController get backup {
+    final existing = _backup;
+    if (existing != null) return existing;
+    final created = _createBackup();
+    _subscribeBackup(created);
+    return _backup = created;
+  }
 
   PhoneTimeline? _phone;
 
@@ -955,6 +965,10 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   @override
   void dispose() {
+    for (final unsubscribe in _backupSubscriptions) {
+      unsubscribe();
+    }
+    _backupSubscriptions.clear();
     _backup?.dispose();
     _phone?.dispose();
     _disposed = true;
