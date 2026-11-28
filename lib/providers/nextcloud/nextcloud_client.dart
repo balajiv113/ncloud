@@ -1846,13 +1846,24 @@ class NextcloudClient implements CloudBackend, CloudSearch, ResumableUploads {
           favorite: value('favorite', 'http://owncloud.org/ns') == '1',
           etag: value('getetag').isEmpty ? null : value('getetag'),
           sharing: sharing,
-          permissions: value('permissions', 'http://owncloud.org/ns').isEmpty
-              ? null
-              : value('permissions', 'http://owncloud.org/ns'),
+          permissions: _filePermissions(
+            value('permissions', 'http://owncloud.org/ns'),
+          ),
         ),
       );
     }
     return files;
+  }
+
+  /// Maps Nextcloud's permission letters (`D` delete, `N` rename, `V` move) to
+  /// provider-neutral flags. An empty string means the server did not say.
+  static FilePermissions? _filePermissions(String letters) {
+    if (letters.isEmpty) return null;
+    return FilePermissions(
+      canDelete: letters.contains('D'),
+      canRename: letters.contains('N'),
+      canMove: letters.contains('V'),
+    );
   }
 
   /// A share the server made for this account shows an `S` in the permission

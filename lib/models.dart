@@ -41,6 +41,33 @@ abstract class Account {
   bool sameOwner(Account other) => storageKey == other.storageKey;
 }
 
+/// What a provider allows the user to do with one file, in provider-neutral
+/// terms. Each provider maps its own permission rules into these flags.
+class FilePermissions {
+  const FilePermissions({
+    required this.canDelete,
+    required this.canRename,
+    required this.canMove,
+  });
+
+  final bool canDelete;
+  final bool canRename;
+  final bool canMove;
+
+  Map<String, dynamic> toJson() => {
+    'delete': canDelete,
+    'rename': canRename,
+    'move': canMove,
+  };
+
+  factory FilePermissions.fromJson(Map<String, dynamic> json) =>
+      FilePermissions(
+        canDelete: json['delete'] as bool,
+        canRename: json['rename'] as bool,
+        canMove: json['move'] as bool,
+      );
+}
+
 /// Whether a file or folder is shared, and in which direction.
 enum Sharing {
   none,
@@ -88,13 +115,12 @@ class CloudFile {
   final String? etag;
   final Sharing sharing;
 
-  /// The server's permission letters for this file (such as `D` delete, `N`
-  /// rename, `V` move); null until the server has said, such as for timeline
-  /// items that were not listed over WebDAV.
-  final String? permissions;
-  bool? get canDelete => permissions?.contains('D');
-  bool? get canRename => permissions?.contains('N');
-  bool? get canMove => permissions?.contains('V');
+  /// What the provider allows for this file; null until the provider has said,
+  /// such as for timeline items that were not listed with their permissions.
+  final FilePermissions? permissions;
+  bool? get canDelete => permissions?.canDelete;
+  bool? get canRename => permissions?.canRename;
+  bool? get canMove => permissions?.canMove;
 
   /// Identifies the short video that goes with this photo, when it is a Live
   /// Photo (an iPhone Live Photo or an Android motion photo).
@@ -132,7 +158,7 @@ class CloudFile {
     'captureDay': captureDay,
     'etag': etag,
     'sharing': sharing.name,
-    'permissions': permissions,
+    'permissions': permissions?.toJson(),
     'liveId': liveId,
   };
 
@@ -154,7 +180,11 @@ class CloudFile {
     captureDay: json['captureDay'] as int?,
     etag: json['etag'] as String?,
     sharing: Sharing.values.byName(json['sharing'] as String? ?? 'none'),
-    permissions: json['permissions'] as String?,
+    permissions: json['permissions'] == null
+        ? null
+        : FilePermissions.fromJson(
+            (json['permissions'] as Map).cast<String, dynamic>(),
+          ),
     liveId: json['liveId'] as String?,
   );
 

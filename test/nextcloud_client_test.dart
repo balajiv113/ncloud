@@ -84,12 +84,14 @@ void main() {
             responseEntry(
               href: '/nextcloud/remote.php/dav/files/alice/Photos/b.jpg',
               name: 'b.jpg',
-              properties: '<oc:permissions>RNVW</oc:permissions>',
+              properties: '<oc:permissions>RW</oc:permissions>',
             ),
       ),
       account,
     );
     expect(files.map((f) => f.canDelete), [true, false]);
+    expect(files.map((f) => f.canRename), [true, false]);
+    expect(files.map((f) => f.canMove), [true, false]);
   });
 
   test('DAV file revisions are retained for conditional folder sync', () {
