@@ -578,6 +578,9 @@ class AppController extends ChangeNotifier implements StatusSink {
     }
   }
 
+  /// What the active source supports.
+  CloudCapabilities get capabilities => capabilitiesOf(client);
+
   /// Photos and videos found anywhere in the library for the search on screen.
   List<CloudFile> serverSearchResults = const [];
   String? serverSearchError;

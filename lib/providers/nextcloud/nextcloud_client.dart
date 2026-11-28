@@ -53,7 +53,11 @@ extension NextcloudAuthorization on Account {
       'Basic ${base64Encode(utf8.encode('$loginName:$appPassword'))}';
 }
 
-class NextcloudClient implements CloudBackend, CloudSearch, ResumableUploads {
+class NextcloudClient
+    implements CloudBackend, CloudDescribed, CloudSearch, ResumableUploads {
+  @override
+  CloudCapabilities get capabilities => CloudCapabilities.all;
+
   NextcloudClient({
     http.Client? transport,
     Future<WebSocket> Function(Uri)? connectPush,

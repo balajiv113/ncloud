@@ -200,9 +200,13 @@ class _AppShellState extends State<AppShell>
     final forward = Directionality.of(context) == TextDirection.ltr
         ? delta.dx < 0
         : delta.dx > 0;
-    final next = _destinationOrder.indexOf(c.destination) + (forward ? 1 : -1);
-    if (next >= 0 && next < _destinationOrder.length) {
-      _navigate(_destinationOrder[next]);
+    final order = [
+      for (final d in _destinationOrder)
+        if (d != Destination.drive || c.capabilities.files) d,
+    ];
+    final next = order.indexOf(c.destination) + (forward ? 1 : -1);
+    if (next >= 0 && next < order.length) {
+      _navigate(order[next]);
     }
   }
 
@@ -711,6 +715,7 @@ class _AppShellState extends State<AppShell>
                 onDone: () => setState(() => _view.selected.clear()),
               )
             : NavigationDock(
+                showDrive: c.capabilities.files,
                 active: _drive
                     ? Destination.drive
                     : _album || _collection

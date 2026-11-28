@@ -10,12 +10,16 @@ class NavigationDock extends StatelessWidget {
   const NavigationDock({
     super.key,
     required this.active,
+    required this.showDrive,
     required this.busy,
     required this.onSelect,
   });
 
   /// The active bottom-bar destination.
   final Destination active;
+
+  /// Whether the active source has files to browse, which decides the Drive tab.
+  final bool showDrive;
   final bool busy;
   final ValueChanged<Destination> onSelect;
 
@@ -25,7 +29,7 @@ class NavigationDock extends StatelessWidget {
     final destinations = [
       (Destination.timeline, 'Timeline', Icons.photo_library_outlined),
       (Destination.albums, 'Albums', Icons.collections_bookmark_outlined),
-      (Destination.drive, 'Drive', Icons.folder_outlined),
+      if (showDrive) (Destination.drive, 'Drive', Icons.folder_outlined),
     ];
     final activeIndex = destinations.indexWhere((d) => d.$1 == active);
     final duration = MediaQuery.disableAnimationsOf(context)

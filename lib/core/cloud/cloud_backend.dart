@@ -176,6 +176,60 @@ abstract interface class ResumableUploads {
   });
 }
 
+/// What a provider can do. The app shows a screen or action only when the
+/// active source supports it, so a photos-only provider has no Drive.
+class CloudCapabilities {
+  const CloudCapabilities({
+    this.files = false,
+    this.photos = false,
+    this.albums = false,
+    this.sharing = false,
+    this.trash = false,
+    this.search = false,
+    this.people = false,
+    this.map = false,
+    this.deleteFiles = false,
+  });
+
+  /// Every capability; what the app assumed before providers were pluggable.
+  static const all = CloudCapabilities(
+    files: true,
+    photos: true,
+    albums: true,
+    sharing: true,
+    trash: true,
+    search: true,
+    people: true,
+    map: true,
+    deleteFiles: true,
+  );
+
+  /// Browsing folders and uploading files (Drive).
+  final bool files;
+
+  /// A photo timeline and photo previews.
+  final bool photos;
+  final bool albums;
+  final bool sharing;
+  final bool trash;
+  final bool search;
+  final bool people;
+  final bool map;
+  final bool deleteFiles;
+}
+
+/// Implemented by backends that report what they support. A backend without it
+/// is treated as supporting everything, which is how the Nextcloud-only app
+/// behaved before.
+abstract interface class CloudDescribed {
+  CloudCapabilities get capabilities;
+}
+
+CloudCapabilities capabilitiesOf(CloudBackend backend) =>
+    backend is CloudDescribed
+    ? (backend as CloudDescribed).capabilities
+    : CloudCapabilities.all;
+
 /// A search over the whole library on the server, by name and date.
 class CloudSearchQuery {
   const CloudSearchQuery({
