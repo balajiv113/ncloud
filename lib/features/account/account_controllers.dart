@@ -21,6 +21,13 @@ class AccountControllers {
     for (final account in registry.accounts) ?_byKey[account.storageKey],
   ];
 
+  /// Each signed-in account's key and controller, in registry order.
+  List<(String, AppController)> get entries => [
+    for (final account in registry.accounts)
+      if (_byKey[account.storageKey] case final controller?)
+        (account.storageKey, controller),
+  ];
+
   /// The controller for the account with [storageKey], if signed in.
   AppController? of(String storageKey) => _byKey[storageKey];
 
