@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
+import 'app/device_services.dart';
 import 'core/storage/local_cache.dart';
 import 'features/account/login_screen.dart';
 import 'app/shell/app_shell.dart';
@@ -13,16 +14,23 @@ void main() {
   PaintingBinding.instance.imageCache
     ..maximumSize = 3000
     ..maximumSizeBytes = 256 * 1024 * 1024;
-  runApp(
-    NcloudApp(
-      controller: AppController(
-        store: SecureSessionStore(),
-        client: createCloudBackend(),
-        cache: LocalCache.platform(),
-        pathlessTimeline: true,
-      ),
-    ),
+  final client = createCloudBackend();
+  late final AppController controller;
+  // The phone library and the backup engine belong to the device, so they are
+  // created once here and shared by every account's controller.
+  final services = DeviceServices(
+    client: client,
+    activeAccount: () => controller.account,
+    signedInAccounts: () => controller.savedAccounts,
   );
+  controller = AppController(
+    store: SecureSessionStore(),
+    client: client,
+    cache: LocalCache.platform(),
+    pathlessTimeline: true,
+    services: services,
+  );
+  runApp(NcloudApp(controller: controller));
 }
 
 class NcloudApp extends StatefulWidget {

@@ -413,6 +413,9 @@ class AppController extends ChangeNotifier implements StatusSink {
   bool get connected => account != null;
   bool get canCancelLogin => _session.canCancel;
 
+  /// Every account signed in on this device, not only the one shown.
+  List<Account> get savedAccounts => _accounts.accounts;
+
   Future<void> initialize() async {
     final restored = await _session.restore();
     if (!restored.current) return;
