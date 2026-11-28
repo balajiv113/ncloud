@@ -17,7 +17,8 @@ Goal: complete the whole refactor, with every test passing. Google Drive and Goo
 6. **Shell wiring.** The shell shows the combined timeline. Each action goes to
    the account that owns the photo. Status: not started.
 7. **App-level phone and backup services shared by every account.** Status:
-   listener lists done (`b6e7765`); services not yet moved out of `AppController`.
+   done (`25f9107`): `DeviceServices` owns the phone library and backup engine;
+   controllers share them. Not yet passed in by the app's startup code.
 8. **Account-level backup with any-to-any rules.**
    - Phone → account, account → account, and account → phone (account → phone
      only when a rule is configured that way).
