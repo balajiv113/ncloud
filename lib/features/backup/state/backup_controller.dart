@@ -42,6 +42,7 @@ class BackupController extends ChangeNotifier {
   BackupController({
     required this.client,
     required this.account,
+    this.signedInAccount,
     FolderAccess? access,
     SyncJournal? journal,
     bool? android,
@@ -66,6 +67,10 @@ class BackupController extends ChangeNotifier {
 
   final CloudBackend client;
   final Account? Function() account;
+
+  /// Finds a signed-in account by its key, so a rule can run for an account
+  /// other than the active one. Null means only the active account is known.
+  final Account? Function(String key)? signedInAccount;
   final FolderAccess access;
   final SyncJournal journal;
   final bool android;
@@ -577,8 +582,8 @@ class BackupController extends ChangeNotifier {
 
   /// What backing up [pair] would do right now, without doing any of it.
   Future<BackupPreview> preview(FolderPair pair) async {
-    final session = account();
-    if (session == null || syncAccount(session) != pair.account) {
+    final session = _signedInFor(pair.account);
+    if (session == null) {
       throw StateError('Sign in to this account to preview its backup.');
     }
     return _idleRunner().preview(session, pair);
@@ -606,9 +611,19 @@ class BackupController extends ChangeNotifier {
   bool canRemoveFromPhone(FolderPair pair) =>
       pair.folder.kind != DeviceSourceKind.folder && access is RemovableAccess;
 
+  /// The signed-in account that owns [key], or null if it is not signed in.
+  Account? _signedInFor(String key) {
+    final active = account();
+    if (active != null && syncAccount(active) == key) return active;
+    return signedInAccount?.call(key);
+  }
+
+  /// Whether a rule for the account [key] can run now: the account is signed in.
+  bool canRunFor(FolderPair pair) => _signedInFor(pair.account) != null;
+
   Account _sessionFor(FolderPair pair) {
-    final session = account();
-    if (session == null || syncAccount(session) != pair.account) {
+    final session = _signedInFor(pair.account);
+    if (session == null) {
       throw StateError('Sign in to this account to change its backup.');
     }
     return session;
@@ -682,8 +697,8 @@ class BackupController extends ChangeNotifier {
   /// Runs one pair now, in the foreground.
   Future<void> run(FolderPair pair) async {
     if (_running != null || _disposed || !_foreground) return;
-    final session = account();
-    if (session == null || syncAccount(session) != pair.account) return;
+    final session = _signedInFor(pair.account);
+    if (session == null) return;
     final runner = _runner = SyncRunner(
       client: client,
       access: access,
