@@ -1,4 +1,4 @@
-import '../features/backup/background/backup_scheduler.dart';
+import 'device_services.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -13,9 +13,6 @@ import 'status_sink.dart';
 import '../discovery_models.dart';
 import '../core/storage/file_store.dart';
 import '../features/backup/state/backup_controller.dart';
-import '../features/phone/phone_choice.dart';
-import '../features/phone/phone_library.dart';
-import '../features/phone/phone_source.dart';
 import '../features/phone/phone_timeline.dart';
 import '../features/phone/phone_view.dart';
 import '../core/storage/local_cache.dart';
@@ -33,10 +30,8 @@ import '../core/cached_resource.dart';
 import '../core/thumbnails/thumbnail_prefetcher.dart';
 import '../core/thumbnails/thumbnail_repository.dart';
 import '../core/cloud/cloud_backend.dart';
-import '../features/backup/background/android_backup.dart';
 import '../features/account/account_registry.dart';
 import '../features/account/session_store.dart';
-import '../features/backup/background/ios_album_backup.dart';
 export '../features/account/session_store.dart';
 export '../core/thumbnails/preview_batcher.dart' show PreviewCancelled;
 
@@ -48,12 +43,24 @@ class AppController extends ChangeNotifier implements StatusSink {
     required this.client,
     this.cache,
     this.pathlessTimeline = false,
+    DeviceServices? services,
     BackupController? backupController,
     PhoneTimeline? phoneTimeline,
   }) {
-    if (backupController != null) _subscribeBackup(backupController);
-    _backup = backupController;
-    _phone = phoneTimeline;
+    _ownsServices = services == null;
+    _services =
+        services ??
+        DeviceServices(
+          client: client,
+          activeAccount: () => account,
+          signedInAccounts: () => _accounts.accounts,
+          backup: backupController,
+          phone: phoneTimeline,
+        );
+    _serviceSubscriptions
+      ..add(_services.onServerChanged(_backupChangedServer))
+      ..add(_services.onBackupRunEnded(() => refreshPhone(force: true)))
+      ..add(_services.onPhoneChanged(() => refreshPhone(force: true)));
     cache?.onWriteError = (message) {
       if (_disposed || notice == message) return;
       notice = message;
@@ -75,45 +82,17 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Optional persistent cache; tests run purely in memory without it.
   final LocalCache? cache;
-  BackupController? _backup;
-  final List<void Function()> _backupSubscriptions = [];
-  void _subscribeBackup(BackupController backup) {
-    _backupSubscriptions
-      ..add(backup.addServerChangedListener(_backupChangedServer))
-      ..add(backup.addRunEndedListener(() => refreshPhone(force: true)));
-  }
 
-  BackupController get backup {
-    final existing = _backup;
-    if (existing != null) return existing;
-    final created = _createBackup();
-    _subscribeBackup(created);
-    return _backup = created;
-  }
+  /// The device's services, shared by every account's controller when given.
+  late final DeviceServices _services;
+  late final bool _ownsServices;
+  final List<void Function()> _serviceSubscriptions = [];
 
-  PhoneTimeline? _phone;
+  /// The backup engine for this device.
+  BackupController get backup => _services.backup;
 
   /// The phone's photos that the cloud does not have, shown in the Timeline.
-  PhoneTimeline get phone => _phone ??= _createPhone();
-
-  static final PhoneTimeline _noPhone = PhoneTimeline.none();
-
-  PhoneTimeline _createPhone() {
-    if (!Platform.isAndroid && !Platform.isIOS) return _noPhone;
-    final source = NativePhoneSource(NativeFolderAccess());
-    return PhoneTimeline(
-      choices: FilePhoneChoiceStore(),
-      source: source,
-      library: PhoneLibrary(
-        source: source,
-        pairs: () async {
-          await backup.load();
-          return backup.pairs;
-        },
-        marks: backup.marksOf,
-      ),
-    )..watch(() => refreshPhone(force: true));
-  }
+  PhoneTimeline get phone => _services.phone;
 
   /// How long what was read from the phone is still good when the screens only
   /// ask for it again. A change in the library or the end of a backup does not
@@ -150,7 +129,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     TimelineTarget() => phone.all,
     SmartAlbumTarget(:final path) => phone.album(path.isEmpty ? '' : path.last),
     PhoneAlbumTarget(:final name) => phone.album(name),
-    _ => _noPhone.all,
+    _ => DeviceServices.noPhone.all,
   };
 
   /// Shows an album that is only on the phone.
@@ -165,33 +144,8 @@ class AppController extends ChangeNotifier implements StatusSink {
     );
   }
 
-  BackupController _createBackup() {
-    final journal = SyncJournal();
-    return BackupController(
-      readAccess: NativeFolderAccess.new,
-      client: client,
-      account: () => account,
-      signedInAccount: (key) {
-        for (final saved in _accounts.accounts) {
-          if (saved.storageKey == key) return saved;
-        }
-        return null;
-      },
-      journal: journal,
-      scheduler: Platform.isAndroid
-          ? AndroidBackupScheduler()
-          : Platform.isIOS
-          ? IosAlbumScheduler(
-              journal: journal,
-              readAccount: () async => account,
-              initialize: initializeBackupDispatcher,
-            )
-          : UnsupportedBackupScheduler(),
-    );
-  }
-
   void setSyncForeground(bool active) {
-    _backup?.setForeground(active);
+    _services.createdBackup?.setForeground(active);
     if (active && connected && (Platform.isAndroid || Platform.isIOS)) {
       unawaited(backup.load());
     }
@@ -557,7 +511,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       }
     }
 
-    final backup = _backup;
+    final backup = _services.createdBackup;
     if (backup != null) {
       await step(backup.disconnect);
       await step(backup.wipe);
@@ -971,12 +925,11 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   @override
   void dispose() {
-    for (final unsubscribe in _backupSubscriptions) {
+    for (final unsubscribe in _serviceSubscriptions) {
       unsubscribe();
     }
-    _backupSubscriptions.clear();
-    _backup?.dispose();
-    _phone?.dispose();
+    _serviceSubscriptions.clear();
+    if (_ownsServices) _services.dispose();
     _disposed = true;
     _thumbnails.dispose();
     warmUp.cancel();
