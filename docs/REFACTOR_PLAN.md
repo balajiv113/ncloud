@@ -1,6 +1,6 @@
 # ncloud refactor plan
 
-Goal: complete the whole refactor, with every test passing.
+Goal: complete the whole refactor, with every test passing. Google Drive and Google Photos are out of scope.
 
 ## Scope
 
@@ -30,11 +30,6 @@ Goal: complete the whole refactor, with every test passing.
    Covers Google Photos and Snapchat. Status: not started.
 10. **Immich provider.** Tested against a local Immich server. Status: not
     started.
-11. **Google Drive provider.** Status: blocked on Google Cloud OAuth
-    credentials; public release needs Google's review.
-12. **Google Photos via the Picker API.** Status: blocked on the same
-    credentials.
-
 ## Verification for every step
 
 - Full unit suite passes (`flutter test`).
