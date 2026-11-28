@@ -296,6 +296,50 @@ class BackupController extends ChangeNotifier {
     _notify();
   }
 
+  /// Saves a rule that uploads the photos and videos of a Takeout (or similar)
+  /// export at [archivePath] into [remote] of the signed-in account. The export
+  /// itself is never uploaded.
+  Future<void> addArchive(
+    String name,
+    String archivePath, {
+    List<String> remote = const ['Imports'],
+  }) async {
+    if (busy) {
+      throw StateError('Pause the current transfer before importing.');
+    }
+    final owner = _accountKey;
+    if (owner == null || owner != _owner) throw StateError('Reconnect first.');
+    if (!archivePath.toLowerCase().endsWith('.zip')) {
+      throw const CloudException('Choose a Takeout export (a .zip file).');
+    }
+    if (!await File(archivePath).exists()) {
+      throw const CloudException('The export file could not be found.');
+    }
+    if (remote.isEmpty) {
+      throw const CloudException('Choose a folder on the account first.');
+    }
+    final pair = FolderPair(
+      id: newBackupId(),
+      account: owner,
+      name: name.trim().isEmpty ? 'Export' : name.trim(),
+      folder: DeviceFolder('takeout', name, archivePath),
+      remote: List.of(remote),
+      wifiOnly: false,
+      sourceArchive: archivePath,
+      revision: newBackupId(),
+    );
+    if (!await runLock.acquire(owner)) {
+      throw StateError('A backup is running. Pause it and retry.');
+    }
+    try {
+      await journal.save(pair);
+      pairs.add(pair);
+    } finally {
+      await runLock.release(owner);
+    }
+    _notify();
+  }
+
   Future<void> forget(FolderPair pair) async {
     await pauseAll();
     await journal.writeState(pair.id, {'cancel': true});

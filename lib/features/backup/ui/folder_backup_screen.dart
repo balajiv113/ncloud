@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
+import '../../../core/cloud/cloud_backend.dart';
 import '../state/backup_controller.dart';
 import '../../../core/ui/messages.dart' show showError;
 import '../engine/sync_errors.dart' show sourceNeedsReselect;
@@ -43,6 +45,28 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
   void dispose() {
     _refresh?.cancel();
     super.dispose();
+  }
+
+  /// Lets the user choose a Takeout export and saves a rule that uploads its
+  /// photos and videos. The export file itself is never uploaded.
+  Future<void> _importExport() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['zip'],
+    );
+    final path = picked.isEmpty ? null : picked.first.path;
+    if (path == null || !mounted) return;
+    try {
+      await sync.addArchive(
+        'Takeout ${DateTime.now().toIso8601String().substring(0, 10)}',
+        path,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is CloudException ? e.message : '$e')),
+      );
+    }
   }
 
   Future<void> _edit([FolderPair? pair]) => Navigator.of(context).push<void>(
@@ -124,6 +148,11 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
       appBar: AppBar(
         title: const Text('Folder backup'),
         actions: [
+          IconButton(
+            tooltip: 'Import a Takeout export',
+            onPressed: _loading || sync.busy ? null : _importExport,
+            icon: const Icon(Icons.archive_outlined),
+          ),
           IconButton(
             tooltip: 'Add backup',
             onPressed: _loading || sync.busy ? null : () => _edit(),
