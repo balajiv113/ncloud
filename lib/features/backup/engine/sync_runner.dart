@@ -4,6 +4,7 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../platform/sync_background.dart';
+import 'account_download.dart';
 import 'account_transfer.dart';
 import 'adaptive_limit.dart';
 import '../model/backup_route.dart';
@@ -175,8 +176,11 @@ class SyncRunner {
           });
           _backgroundActive = true;
         }
-        if (routeOf(pair) == BackupRoute.accountToAccount) {
+        final route = routeOf(pair);
+        if (route == BackupRoute.accountToAccount) {
           await _transferAccountToAccount(session, pair);
+        } else if (route == BackupRoute.accountToDevice) {
+          await _downloadToDevice(pair);
         } else {
           await SyncEngine(
             client: client,
@@ -238,6 +242,27 @@ class SyncRunner {
       sourcePath: pair.remote,
       target: target,
       targetPath: pair.cloudRoot,
+    );
+    progress
+      ..transferred = result.copied
+      ..failed = result.failed;
+  }
+
+  /// Downloads the source account's photos into the device folder the rule
+  /// picked. A source that is not signed in stops the run with a message.
+  Future<void> _downloadToDevice(FolderPair pair) async {
+    final source = signedInAccount?.call(pair.sourceAccount!);
+    if (source == null) {
+      throw StateError(
+        'Sign in to the account this backup downloads from before it can run.',
+      );
+    }
+    progress.phase = 'Downloading from the account';
+    final result = await AccountDownload(client: client, access: access).run(
+      source: source,
+      sourcePath: pair.remote,
+      token: pair.folder.token,
+      devicePath: const [],
     );
     progress
       ..transferred = result.copied
