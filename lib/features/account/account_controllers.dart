@@ -16,6 +16,16 @@ class AccountControllers {
   final AccountControllerBuilder build;
   final Map<String, AppController> _byKey = {};
 
+  /// The keys whose controllers this set built, and so disposes. Adopted
+  /// controllers belong to whoever created them.
+  final Set<String> _built = {};
+
+  /// Registers [controller] as the one for the account with [storageKey], for a
+  /// controller the app already created. [sync] will not build another for it.
+  void adopt(String storageKey, AppController controller) {
+    _byKey[storageKey] = controller;
+  }
+
   /// Every controller, in the order the accounts were added.
   Iterable<AppController> get all => [
     for (final account in registry.accounts) ?_byKey[account.storageKey],
@@ -35,21 +45,24 @@ class AccountControllers {
   void sync() {
     final keys = {for (final account in registry.accounts) account.storageKey};
     for (final key in _byKey.keys.toList()) {
-      if (!keys.contains(key)) _byKey.remove(key)?.dispose();
+      if (keys.contains(key)) continue;
+      final removed = _byKey.remove(key)!;
+      if (_built.remove(key)) removed.dispose();
     }
     for (final account in registry.accounts) {
-      _byKey.putIfAbsent(account.storageKey, () {
-        final controller = build(account);
-        controller.account = account;
-        return controller;
-      });
+      if (_byKey.containsKey(account.storageKey)) continue;
+      final controller = build(account);
+      controller.account = account;
+      _byKey[account.storageKey] = controller;
+      _built.add(account.storageKey);
     }
   }
 
   void dispose() {
-    for (final controller in _byKey.values) {
-      controller.dispose();
+    for (final key in _built) {
+      _byKey[key]?.dispose();
     }
+    _built.clear();
     _byKey.clear();
   }
 }
