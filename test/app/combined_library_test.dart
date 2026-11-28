@@ -116,4 +116,56 @@ void main() {
       expect(identical(library.controllerFor(item), work), isTrue);
     },
   );
+
+  test(
+    'a file resolves to the controller of the account that owns it',
+    () async {
+      await registry.add(_account('https://home.example', 'alice'));
+      await registry.add(_account('https://work.example', 'alice'));
+      controllers.sync();
+      final [home, work] = controllers.all.toList();
+      final homePhoto = _photo('home.jpg', DateTime.utc(2026, 5, 3));
+      final workPhoto = _photo('work.jpg', DateTime.utc(2026, 5, 1));
+      itemsByController[home] = [homePhoto];
+      itemsByController[work] = [workPhoto];
+
+      final library = CombinedLibrary(
+        controllers,
+        itemsOf: (controller) => itemsByController[controller]!,
+      );
+      expect(identical(library.controllerForFile(homePhoto), home), isTrue);
+      expect(identical(library.controllerForFile(workPhoto), work), isTrue);
+      expect(
+        library.controllerForFile(_photo('stranger.jpg', DateTime.utc(2026))),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'a bulk selection is split by the account that owns each file',
+    () async {
+      await registry.add(_account('https://home.example', 'alice'));
+      await registry.add(_account('https://work.example', 'alice'));
+      controllers.sync();
+      final [home, work] = controllers.all.toList();
+      final homePhoto = _photo('home.jpg', DateTime.utc(2026, 5, 3));
+      final workPhoto = _photo('work.jpg', DateTime.utc(2026, 5, 1));
+      final morePhoto = _photo('more.jpg', DateTime.utc(2026, 5, 2));
+      itemsByController[home] = [homePhoto, morePhoto];
+      itemsByController[work] = [workPhoto];
+      final library = CombinedLibrary(
+        controllers,
+        itemsOf: (controller) => itemsByController[controller]!,
+      );
+
+      final groups = CombinedLibrary.groupByOwner([
+        homePhoto,
+        workPhoto,
+        morePhoto,
+      ], (file) => library.controllerForFile(file) ?? home);
+      expect([for (final f in groups[home]!) f.name], ['home.jpg', 'more.jpg']);
+      expect([for (final f in groups[work]!) f.name], ['work.jpg']);
+    },
+  );
 }

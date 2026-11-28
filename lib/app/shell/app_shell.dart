@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app_controller.dart';
+import '../combined_library.dart';
 import '../../features/albums/album_entries.dart';
 import '../browse_target.dart';
 import '../../features/timeline/change_monitor.dart';
@@ -32,8 +33,12 @@ import 'library_scope.dart';
 import '../../features/timeline/timeline_sections.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.controller});
+  const AppShell({super.key, required this.controller, this.combined});
   final AppController controller;
+
+  /// The combined timeline across accounts, when several are signed in. Null
+  /// means the active controller owns everything it shows.
+  final CombinedLibrary? combined;
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -331,6 +336,11 @@ class _AppShellState extends State<AppShell>
     }
   }
 
+  /// The controller of the account that owns [file]; the active one when no
+  /// combined library is shown or the file is not in it.
+  AppController _ownerOf(CloudFile file) =>
+      widget.combined?.controllerForFile(file) ?? c;
+
   List<CloudFile> get _visible => _view.visibleFiles(
     _view.query.isEmpty ? c.timelineItems : _withServerResults(c.timelineItems),
     drive: _drive,
@@ -383,7 +393,7 @@ class _AppShellState extends State<AppShell>
               : AssetViewer(
                   files: media,
                   initialIndex: media.indexWhere((f) => f.key == file.key),
-                  controller: c,
+                  controller: _ownerOf(file),
                 ),
           transitionsBuilder: (_, animation, _, child) => FadeTransition(
             opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
@@ -392,7 +402,7 @@ class _AppShellState extends State<AppShell>
         ),
       );
     } else {
-      fileActions(context, c, file);
+      fileActions(context, _ownerOf(file), file);
     }
   }
 
@@ -873,7 +883,14 @@ class _AppShellState extends State<AppShell>
       return;
     }
     if (operation == 'delete' && !await confirmDelete(context, files)) return;
-    await c.organize(files, operation, destination: destination);
+    final byOwner = CombinedLibrary.groupByOwner(files, _ownerOf);
+    for (final entry in byOwner.entries) {
+      await entry.key.organize(
+        entry.value,
+        operation,
+        destination: destination,
+      );
+    }
     if (mounted) setState(() => _view.selected.clear());
   }
 }
