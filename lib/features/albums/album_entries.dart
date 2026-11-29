@@ -125,6 +125,11 @@ List<AlbumEntry> albumEntries({
           server: album,
         ),
   ];
+  // A phone album with a server album of the same name is that album: it is
+  // listed once, as the server album.
+  for (final album in server) {
+    onPhone.remove(album.name.toLowerCase());
+  }
   entries.addAll([
     for (final MapEntry(key: name, value: view) in onPhone.values)
       if (matches(name))

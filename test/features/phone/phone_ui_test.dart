@@ -372,10 +372,10 @@ void main() {
       },
     );
 
-    test('does not read the phone with nobody signed in', () async {
+    test('reads the phone with nobody signed in, so its photos show', () async {
       controller.account = null;
       await controller.refreshPhone();
-      expect(controller.timelineItems, isEmpty);
+      expect(controller.timelineItems, isNotEmpty);
     });
   });
 

@@ -66,6 +66,8 @@ class LibraryScope {
         ? 'No photos with saved coordinates in this area. Try a wider map view.'
         : view.query.isNotEmpty || view.filter != MediaFilter.all
         ? 'Try another search or view option.'
-        : 'Add files in Drive to start your collection.';
+        : c.connected
+        ? 'Your photos will appear here as they are added.'
+        : 'Your phone photos appear here. Add an account to back them up.';
   }
 }

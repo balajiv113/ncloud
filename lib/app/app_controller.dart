@@ -108,7 +108,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> refreshPhone({bool force = false}) {
     final read = _phoneRead;
     final fresh = read != null && DateTime.now().difference(read) < _phoneFresh;
-    if (account == null || (!force && fresh)) return Future.value();
+    if (!force && fresh) return Future.value();
     return _phoneReading ??= _readPhone().whenComplete(() {
       _phoneReading = null;
     });
@@ -428,6 +428,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (restored.account != null) account = restored.account;
     if (!connected) starting = false;
     notifyListeners();
+    if (!connected) unawaited(refreshPhone(force: true));
     if (connected) {
       setSyncForeground(true);
       unawaited(refreshPhone(force: true));

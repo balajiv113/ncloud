@@ -513,7 +513,9 @@ class _AlbumSections {
       ? 'Discovering your photo folders...'
       : c.loadingSharedAlbums
       ? 'Loading albums...'
-      : 'No albums yet. Choose a photo source in View options.';
+      : c.connected
+      ? 'No albums yet. Choose a photo source in View options.'
+      : 'No albums found on this phone. Allow photo access to see them.';
 
   List<Widget> home({required bool showPeople}) {
     if (expanded && showPeople) return _peopleSlivers(expanded: true);
