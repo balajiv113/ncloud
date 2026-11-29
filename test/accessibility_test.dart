@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/features/account/login_screen.dart';
 import 'package:ncloud/app/app_controller.dart';
-import 'package:ncloud/main.dart';
 import 'package:ncloud/providers/nextcloud/nextcloud_client.dart';
 
 import 'app_test.dart' show MemoryStore;
@@ -17,10 +17,12 @@ void main() {
     await tester.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-        child: NcloudApp(
-          controller: AppController(
-            store: MemoryStore(),
-            client: NextcloudClient(),
+        child: MaterialApp(
+          home: LoginScreen(
+            controller: AppController(
+              store: MemoryStore(),
+              client: NextcloudClient(),
+            ),
           ),
         ),
       ),

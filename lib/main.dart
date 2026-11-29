@@ -8,7 +8,6 @@ import 'app/combined_library.dart';
 import 'app/device_services.dart';
 import 'features/account/account_controllers.dart';
 import 'core/storage/local_cache.dart';
-import 'features/account/login_screen.dart';
 import 'app/shell/app_shell.dart';
 import 'features/timeline/warm_start_screen.dart';
 import 'app/provider_factory.dart';
@@ -121,9 +120,7 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
         if (widget.controller.warmUp.warming) {
           return WarmStartScreen(controller: widget.controller);
         }
-        return widget.controller.connected
-            ? AppShell(controller: widget.controller, combined: _combined)
-            : LoginScreen(controller: widget.controller);
+        return AppShell(controller: widget.controller, combined: _combined);
       },
     ),
   );

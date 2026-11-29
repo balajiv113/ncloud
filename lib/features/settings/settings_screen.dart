@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../account/add_account_page.dart';
 import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
+import '../../models.dart';
 import '../../providers/immich/immich_backend.dart';
 import '../../diagnostics.dart';
 import '../backup/ui/folder_backup_screen.dart';
@@ -149,15 +150,33 @@ class SettingsScreen extends StatelessWidget {
                   '${saved.serverLabel} · '
                   '${saved is ImmichAccount ? 'Immich' : 'Nextcloud'}',
                 ),
-                trailing: saved.storageKey == controller.account?.storageKey
-                    ? const Chip(label: Text('Active'))
-                    : TextButton(
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (saved.storageKey == controller.account?.storageKey)
+                      const Chip(label: Text('Active'))
+                    else
+                      TextButton(
                         onPressed: controller.busy
                             ? null
                             : () => controller.useAccount(saved),
                         child: const Text('Use'),
                       ),
+                    IconButton(
+                      tooltip: 'Remove ${saved.displayName}',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: controller.busy
+                          ? null
+                          : () => _confirmRemove(context, controller, saved),
+                    ),
+                  ],
+                ),
               ),
+            ),
+          if (controller.savedAccounts.isEmpty)
+            const Text(
+              'No account yet. Add one to back up and browse your server photos. '
+              'Your phone photos are shown without an account.',
             ),
           const SizedBox(height: 4),
           const Text(
@@ -215,6 +234,35 @@ class SettingsScreen extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Asks before removing one saved account. Its server files are not touched.
+Future<void> _confirmRemove(
+  BuildContext context,
+  AppController controller,
+  Account saved,
+) async {
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('Remove ${saved.displayName}?'),
+      content: const Text(
+        'This removes the account and its local credentials from this phone. '
+        'Its files on the server stay unchanged.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Remove'),
+        ),
+      ],
+    ),
+  );
+  if (yes == true) await controller.removeAccount(saved);
 }
 
 class _CacheTile extends StatefulWidget {

@@ -552,6 +552,28 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (failure != null) throw failure!;
   }
 
+  /// Removes one saved account. If it was the active one, the next saved
+  /// account becomes active; when none remain, the app signs out completely.
+  Future<void> removeAccount(Account target) async {
+    if (busy || _session.saving) return;
+    final wasActive = account?.storageKey == target.storageKey;
+    if (!wasActive) {
+      await _accounts.remove(target.storageKey);
+      notifyListeners();
+      return;
+    }
+    if (_accounts.accounts.length <= 1) {
+      await _accounts.remove(target.storageKey);
+      await signOut();
+      return;
+    }
+    await backup.disconnect();
+    await _accounts.remove(target.storageKey);
+    final next = _accounts.accounts.first;
+    await _activate(next);
+    notifyListeners();
+  }
+
   Future<void> signOut() async {
     if (busy || _session.saving) return;
     busy = true;
@@ -748,7 +770,11 @@ class AppController extends ChangeNotifier implements StatusSink {
   }
 
   Future<List<CloudFile>> folderContents(List<String> path) async {
-    return _browser.listFolder(account!, path);
+    final current = account;
+    if (current == null) {
+      throw const CloudException('Add an account to browse server folders.');
+    }
+    return _browser.listFolder(current, path);
   }
 
   Future<CloudFile?> albumCover(CloudFile folder) =>

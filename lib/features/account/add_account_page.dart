@@ -42,6 +42,8 @@ class _AddAccountPageState extends State<AddAccountPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      LoginScreen(controller: widget.controller, adding: true);
+  Widget build(BuildContext context) => LoginScreen(
+    controller: widget.controller,
+    adding: widget.controller.savedAccounts.isNotEmpty,
+  );
 }

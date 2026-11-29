@@ -131,7 +131,7 @@ void main() {
     expect(controller.items.first.favorite, !original.favorite);
   });
 
-  testWidgets('signing out clears the account and returns to login', (
+  testWidgets('signing out clears the account and keeps the phone photos', (
     tester,
   ) async {
     final directory = (await tester.runAsync(
@@ -170,7 +170,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.connected, isFalse);
     expect(store.value, isNull);
-    expect(find.text('Connect server'), findsOneWidget);
+    expect(find.text('Connect server'), findsNothing);
+    expect(find.byTooltip('Settings'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
