@@ -68,6 +68,19 @@ void main() {
     expect(controller.pairs, isEmpty);
   });
 
+  test(
+    'previewing an export counts its photos without the device folder',
+    () async {
+      final path = await export();
+      await controller.addArchive('Takeout', path, remote: const ['Imports']);
+      final preview = await controller.preview(controller.pairs.single);
+      expect(preview.found, 1);
+      expect(preview.toUpload, 1);
+      expect(preview.bytes, 3);
+      expect(preview.blocked, 0);
+    },
+  );
+
   test('a missing export is refused', () async {
     expect(
       () => controller.addArchive('Takeout', '${root.path}/missing.zip'),

@@ -137,6 +137,20 @@ class SyncRunner {
   /// What a run would do, worked out under the same rules and without changing
   /// anything. It takes no lock and starts no upload service.
   Future<BackupPreview> preview(Account session, FolderPair pair) async {
+    if (routeOf(pair) == BackupRoute.archiveToAccount) {
+      final media = TakeoutArchive.open(File(pair.sourceArchive!)).media();
+      final dates = [for (final item in media) item.modified]..sort();
+      return BackupPreview(
+        found: media.length,
+        alreadyBackedUp: 0,
+        toUpload: media.length,
+        bytes: media.fold(0, (sum, item) => sum + item.size),
+        blocked: 0,
+        folders: const [],
+        oldest: dates.isEmpty ? null : dates.first,
+        newest: dates.isEmpty ? null : dates.last,
+      );
+    }
     await _skipCoveredFolders(pair);
     return SyncEngine(
       client: client,

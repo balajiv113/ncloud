@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../core/cloud/cloud_backend.dart';
@@ -47,6 +49,21 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     super.dispose();
   }
 
+  /// A copy of the export kept in the app's own storage. The picker's file is
+  /// only valid for this session, so a rule that reads it later needs its own.
+  Future<String> _keepExport(String picked) async {
+    final dir = Directory(
+      '${(await getApplicationSupportDirectory()).path}/takeout-exports',
+    );
+    await dir.create(recursive: true);
+    final kept = File(
+      '${dir.path}/${DateTime.now().millisecondsSinceEpoch}-'
+      '${picked.split(RegExp(r'[/\\]')).last}',
+    );
+    await File(picked).copy(kept.path);
+    return kept.path;
+  }
+
   /// Lets the user choose a Takeout export and saves a rule that uploads its
   /// photos and videos. The export file itself is never uploaded.
   Future<void> _importExport() async {
@@ -57,9 +74,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     final path = picked.isEmpty ? null : picked.first.path;
     if (path == null || !mounted) return;
     try {
+      final kept = await _keepExport(path);
       await sync.addArchive(
         'Takeout ${DateTime.now().toIso8601String().substring(0, 10)}',
-        path,
+        kept,
       );
     } on Object catch (e) {
       if (!mounted) return;
