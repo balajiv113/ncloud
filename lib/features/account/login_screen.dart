@@ -5,8 +5,11 @@ import '../../app/app_controller.dart';
 import '../../core/ui/messages.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.controller});
+  const LoginScreen({super.key, required this.controller, this.adding = false});
   final AppController controller;
+
+  /// Whether this sign-in adds another account to the ones already signed in.
+  final bool adding;
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -29,6 +32,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final c = widget.controller;
     final theme = Theme.of(context);
     return Scaffold(
+      appBar: widget.adding
+          ? AppBar(title: const Text('Add another account'))
+          : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -54,6 +60,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 36),
+                  if (widget.adding) ...[
+                    MessageCard(
+                      message:
+                          'Your signed-in accounts stay signed in. This adds one more; '
+                          'switch between accounts in Settings.',
+                    ),
+                    const SizedBox(height: 24),
+                  ],
                   Text(
                     'Life, collected.',
                     style: theme.textTheme.displayMedium?.copyWith(

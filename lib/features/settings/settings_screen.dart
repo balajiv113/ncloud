@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../account/add_account_page.dart';
 import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
+import '../../providers/immich/immich_backend.dart';
 import '../../diagnostics.dart';
 import '../backup/ui/folder_backup_screen.dart';
 import '../phone/phone_photos_tile.dart';
@@ -130,20 +131,43 @@ class SettingsScreen extends StatelessWidget {
           if (controller.error case final error?)
             MessageCard(message: error, isError: true),
           const SizedBox(height: 24),
+          Text(
+            'Accounts (${controller.savedAccounts.length})',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
           for (final saved in controller.savedAccounts)
-            if (saved.storageKey != controller.account?.storageKey) ...[
-              OutlinedButton.icon(
-                icon: const Icon(Icons.swap_horiz),
-                label: Text('Use ${saved.displayName}'),
-                onPressed: controller.busy
-                    ? null
-                    : () => controller.useAccount(saved),
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  saved is ImmichAccount
+                      ? Icons.photo_library_outlined
+                      : Icons.cloud_outlined,
+                ),
+                title: Text(saved.displayName),
+                subtitle: Text(
+                  '${saved.serverLabel} · '
+                  '${saved is ImmichAccount ? 'Immich' : 'Nextcloud'}',
+                ),
+                trailing: saved.storageKey == controller.account?.storageKey
+                    ? const Chip(label: Text('Active'))
+                    : TextButton(
+                        onPressed: controller.busy
+                            ? null
+                            : () => controller.useAccount(saved),
+                        child: const Text('Use'),
+                      ),
               ),
-              const SizedBox(height: 12),
-            ],
+            ),
+          const SizedBox(height: 4),
+          const Text(
+            'Each account keeps its own folder backups. A Takeout import needs an '
+            'active Nextcloud account, because Immich has no folders.',
+          ),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.person_add_alt),
-            label: const Text('Add account'),
+            label: const Text('Add another account'),
             onPressed: controller.busy
                 ? null
                 : () => Navigator.push(
