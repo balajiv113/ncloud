@@ -130,6 +130,17 @@ class SettingsScreen extends StatelessWidget {
           if (controller.error case final error?)
             MessageCard(message: error, isError: true),
           const SizedBox(height: 24),
+          for (final saved in controller.savedAccounts)
+            if (saved.storageKey != controller.account?.storageKey) ...[
+              OutlinedButton.icon(
+                icon: const Icon(Icons.swap_horiz),
+                label: Text('Use ${saved.displayName}'),
+                onPressed: controller.busy
+                    ? null
+                    : () => controller.useAccount(saved),
+              ),
+              const SizedBox(height: 12),
+            ],
           OutlinedButton.icon(
             icon: const Icon(Icons.person_add_alt),
             label: const Text('Add account'),

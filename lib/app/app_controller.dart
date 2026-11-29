@@ -467,10 +467,20 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Saves a newly accepted account and prepares its library.
   Future<void> _signedIn(Account result) async {
-    if (account != null) await backup.disconnect();
     await _accounts.add(result);
-    await _accounts.setActive(result.storageKey);
-    account = result;
+    await _activate(result);
+  }
+
+  /// Makes a saved account the one the app shows and backs up.
+  Future<void> useAccount(Account next) async {
+    if (account?.storageKey == next.storageKey) return;
+    await _activate(next);
+  }
+
+  Future<void> _activate(Account next) async {
+    if (account != null) await backup.disconnect();
+    await _accounts.setActive(next.storageKey);
+    account = next;
     setSyncForeground(true);
     target = const TimelineTarget();
     final preparation = warmUp.prepare();
