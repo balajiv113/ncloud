@@ -64,6 +64,47 @@ void main() {
   });
 
   test(
+    'two different files with the same name both upload, the second numbered',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('archive-upload');
+      addTearDown(() => dir.delete(recursive: true));
+      final archive = Archive()
+        ..addFile(ArchiveFile('Takeout/Photos/Trip/IMG.jpg', 3, [1, 2, 3]))
+        ..addFile(
+          ArchiveFile('Takeout/Photos/Beach/IMG.jpg', 4, [7, 8, 9, 10]),
+        );
+      final file = File('${dir.path}/takeout.zip');
+      await file.writeAsBytes(ZipEncoder().encode(archive));
+      final export = TakeoutArchive.open(file);
+      final cloud = MemoryCloud();
+      final upload = ArchiveUpload(client: cloud, archive: export);
+
+      final result = await upload.run(
+        target: fixtures.account,
+        targetPath: const ['Imports'],
+      );
+
+      expect(result.copied, 2);
+      expect(result.failed, 0);
+      expect(cloud.store(fixtures.account)['Imports/IMG.jpg'], [1, 2, 3]);
+      expect(cloud.store(fixtures.account)['Imports/IMG (2).jpg'], [
+        7,
+        8,
+        9,
+        10,
+      ]);
+
+      final again = await upload.run(
+        target: fixtures.account,
+        targetPath: const ['Imports'],
+      );
+      expect(again.copied, 0);
+      expect(again.skipped, 2);
+      expect(cloud.uploaded, hasLength(2));
+    },
+  );
+
+  test(
     'a file the account refuses is counted and the rest still upload',
     () async {
       final dir = await Directory.systemTemp.createTemp('archive-upload');

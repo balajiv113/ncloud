@@ -25,24 +25,41 @@ class ArchiveUpload {
     final result = ArchiveUploadResult();
     final existing = await _existing(target, targetPath, targetPath);
     for (final item in archive.media()) {
-      if (existing[item.name] == item.size) {
+      final name = _nameFor(item, existing);
+      if (name == null) {
         result.skipped++;
         continue;
       }
       try {
         await client.uploadNew(
           target,
-          [...targetPath, item.name],
+          [...targetPath, name],
           archive.read(item),
           item.size,
           modified: item.modified,
         );
+        existing[name] = item.size;
         result.copied++;
       } on Object {
         result.failed++;
       }
     }
     return result;
+  }
+
+  /// The name [item] is stored under: its own name, or the first numbered name
+  /// (`IMG (2).jpg`, `IMG (3).jpg`, ...) that is free or already holds this file.
+  /// Returns null when the file is already there, so it is skipped.
+  static String? _nameFor(ArchiveMedia item, Map<String, int> existing) {
+    final dot = item.name.lastIndexOf('.');
+    final stem = dot < 0 ? item.name : item.name.substring(0, dot);
+    final extension = dot < 0 ? '' : item.name.substring(dot);
+    for (var n = 1; ; n++) {
+      final name = n == 1 ? item.name : '$stem ($n)$extension';
+      final size = existing[name];
+      if (size == null) return name;
+      if (size == item.size) return null;
+    }
   }
 
   /// Names of the files already in the target folder, at any depth, relative to
