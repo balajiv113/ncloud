@@ -341,8 +341,13 @@ class _AppShellState extends State<AppShell>
   AppController _ownerOf(CloudFile file) =>
       widget.combined?.controllerForFile(file) ?? c;
 
+  /// The Timeline's items: every account's when a combined library is shown.
+  List<CloudFile> get _timelineItems => widget.combined == null
+      ? c.timelineItems
+      : [for (final item in widget.combined!.items) item.file];
+
   List<CloudFile> get _visible => _view.visibleFiles(
-    _view.query.isEmpty ? c.timelineItems : _withServerResults(c.timelineItems),
+    _view.query.isEmpty ? _timelineItems : _withServerResults(_timelineItems),
     drive: _drive,
     collection: _collection,
   );
@@ -762,6 +767,7 @@ class _AppShellState extends State<AppShell>
 
   late final _scope = LibraryScope(
     controller: c,
+    ownerOf: widget.combined == null ? null : _ownerOf,
     view: _view,
     open: _open,
     toggle: _toggle,

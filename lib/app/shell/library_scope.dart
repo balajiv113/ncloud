@@ -17,9 +17,15 @@ class LibraryScope {
     required this.wantDays,
     required this.reset,
     required this.selectSubfolder,
+    this.ownerOf,
   });
 
   final AppController controller;
+
+  /// The controller of the account that owns a file, when several accounts are
+  /// shown. Null means [controller] owns everything.
+  final AppController Function(CloudFile file)? ownerOf;
+
   final LibraryViewState view;
 
   /// Opens a file: its viewer, its folder, or its actions.

@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
+import 'app/browse_target.dart';
+import 'app/combined_library.dart';
 import 'app/device_services.dart';
+import 'features/account/account_controllers.dart';
 import 'core/storage/local_cache.dart';
 import 'features/account/login_screen.dart';
 import 'app/shell/app_shell.dart';
@@ -42,11 +47,46 @@ class NcloudApp extends StatefulWidget {
 }
 
 class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
+  /// One controller per signed-in account, and the combined timeline over them.
+  /// Built only while more than one account is saved on the device.
+  AccountControllers? _accounts;
+  CombinedLibrary? _combined;
+  final Set<AppController> _loaded = {};
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(_refreshAccounts);
     widget.controller.initialize();
+  }
+
+  void _refreshAccounts() {
+    final primary = widget.controller;
+    final active = primary.account;
+    if (active == null || primary.savedAccounts.length < 2) {
+      _accounts?.dispose();
+      _accounts = null;
+      _combined = null;
+      return;
+    }
+    final set = _accounts ??= AccountControllers(
+      registry: primary.accountRegistry,
+      build: (_) => AppController(
+        store: primary.store,
+        client: createCloudBackend(),
+        pathlessTimeline: true,
+        services: primary.deviceServices,
+      ),
+    );
+    set.adopt(active.storageKey, primary);
+    set.sync();
+    for (final (_, controller) in set.entries) {
+      if (identical(controller, primary) || !_loaded.add(controller)) continue;
+      controller.target = const TimelineTarget();
+      unawaited(controller.load());
+    }
+    _combined = CombinedLibrary(set);
   }
 
   @override
@@ -58,6 +98,8 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.controller.removeListener(_refreshAccounts);
+    _accounts?.dispose();
     widget.controller.dispose();
     super.dispose();
   }
@@ -80,7 +122,7 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
           return WarmStartScreen(controller: widget.controller);
         }
         return widget.controller.connected
-            ? AppShell(controller: widget.controller)
+            ? AppShell(controller: widget.controller, combined: _combined)
             : LoginScreen(controller: widget.controller);
       },
     ),

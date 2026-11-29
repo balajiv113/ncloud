@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
+
+import '../account/add_account_page.dart';
 import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
 import '../../diagnostics.dart';
@@ -128,6 +130,19 @@ class SettingsScreen extends StatelessWidget {
           if (controller.error case final error?)
             MessageCard(message: error, isError: true),
           const SizedBox(height: 24),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.person_add_alt),
+            label: const Text('Add account'),
+            onPressed: controller.busy
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => AddAccountPage(controller: controller),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.logout),
             label: const Text('Disconnect account'),

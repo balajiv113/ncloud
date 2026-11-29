@@ -15,6 +15,7 @@ class AccountSession {
   AccountSession({
     required this.client,
     required this.store,
+    this.registry,
     required this.status,
     required this.disposed,
     required this.active,
@@ -24,6 +25,10 @@ class AccountSession {
 
   final CloudBackend client;
   final SessionStore store;
+
+  /// The app's account registry, which restore loads so every saved account is
+  /// known. Null gives the session its own.
+  final AccountRegistry? registry;
   final StatusSink status;
   final bool Function() disposed;
 
@@ -54,7 +59,8 @@ class AccountSession {
     bool current() => !disposed() && version == _version;
     Account? restored;
     try {
-      final registry = AccountRegistry(backend: client, store: store);
+      final registry =
+          this.registry ?? AccountRegistry(backend: client, store: store);
       await registry.load();
       if (!current()) return (account: null, current: false);
       restored = registry.active;

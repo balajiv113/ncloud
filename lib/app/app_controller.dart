@@ -416,6 +416,12 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// Every account signed in on this device, not only the one shown.
   List<Account> get savedAccounts => _accounts.accounts;
 
+  /// The accounts saved on this device, and which one is active.
+  AccountRegistry get accountRegistry => _accounts;
+
+  /// The device's shared services, which other accounts' controllers use too.
+  DeviceServices get deviceServices => _services;
+
   Future<void> initialize() async {
     final restored = await _session.restore();
     if (!restored.current) return;
@@ -473,6 +479,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   late final AccountSession _session = AccountSession(
     client: client,
     store: store,
+    registry: _accounts,
     status: this,
     disposed: () => _disposed,
     active: () => _browsingActive,
