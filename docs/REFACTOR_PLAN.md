@@ -11,7 +11,7 @@ Google Drive and Google Photos are out of scope (removed at the user's request).
 | 3 | Several accounts in an account registry | Done | `1eb1d7b`, `08da6ae`, `account_registry_test` |
 | 4 | One controller per account | Done | `b1f2923`, `account_controllers_test` |
 | 5 | Combined timeline across accounts, duplicates shown once | Done | `94f8930`, `3c442e5`, `merged_timeline_test`, `combined_library_test` |
-| 6 | Shell routes open, favorite, share, delete to the owning account | Partly verified | `4a7510d`, `20f951b`. Device-verified: two-account timeline, per-owner previews, bulk favorite on the owning account's server. Open, share and delete routing not yet device-verified |
+| 6 | Shell routes open, favorite, share, delete to the owning account | Partly verified | `4a7510d`, `20f951b`. Device-verified: two-account timeline, per-owner previews, bulk favorite on the owning account's server. Open and delete routing device-verified on a second-account photo: delete removed `second-2.png` from the second account's server only. Share not confirmed on device |
 | 7 | Device-level phone library and backup services shared by accounts | Done | `25f9107`, `device_services_test`; app startup passes them (`9f813ce`) |
 | 8 | Account-level backup with any-to-any rules | Done | Routing `a83e011`; account-to-account `4d65ae8`; account-to-device `c0e87f7`; end-to-end test `e3012a3` |
 | 9 | Takeout exports as backup sources, imported as media, never uploaded as files | Engine done; in-app picker committed | Reader `f08fc41`, upload and route `093951c`, picker `660e97f`, `archive_rule_test`, `archive_upload_test`, `takeout_archive_test`. Picker not yet device-verified |
