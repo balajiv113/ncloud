@@ -21,7 +21,8 @@ Google Drive and Google Photos are out of scope (removed at the user's request).
 
 - Immich: folders, sharing, people, maps, trash and browser sign-in are not
   supported and are reported as unsupported in its capabilities.
-- Takeout: exports with two files of the same name in different albums collide
+- Takeout: same-named files from different albums are kept apart as
+  `IMG (2).jpg` (`b834074`).
 - Open, share and delete routing and the Takeout picker still need device
   verification.
 
