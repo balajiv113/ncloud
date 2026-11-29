@@ -1,36 +1,31 @@
 # ncloud refactor plan
 
-Goal: complete the whole refactor, with every test passing. Google Drive and Google Photos are out of scope.
+Google Drive and Google Photos are out of scope (removed at the user's request).
 
-## Scope
+## Status
 
-1. **Provider capabilities.** Each source declares what it can do; the UI shows
-   only what the active source supports. Status: done (`20b1a97`).
-2. **Provider-neutral permissions.** Files carry delete, rename, and move flags
-   instead of provider-specific codes. Status: done (`2e385f1`).
-3. **Several accounts.** An account registry stores every signed-in account and
-   the active one. Status: done (`1eb1d7b`, `08da6ae`).
-4. **One controller per account.** Status: done (`b1f2923`).
-5. **Combined timeline.** Merges every account's items newest-first and shows
-   duplicates once. Status: merge and combined library done (`94f8930`,
-   `3c442e5`); not yet shown in the app.
-6. **Shell wiring.** The shell shows the combined timeline. Each action goes to
-   the account that owns the photo. Status: not started.
-7. **App-level phone and backup services shared by every account.** Status:
-   done (`25f9107`): `DeviceServices` owns the phone library and backup engine;
-   controllers share them. Not yet passed in by the app's startup code.
-8. **Account-level backup with any-to-any rules.**
-   - Phone → account, account → account, and account → phone (account → phone
-     only when a rule is configured that way).
-   - Each rule has its own source, target, schedule, filters, journal, and
-     target folder (default: the target account's photo root).
-   - Design: `docs/BACKUP_DESIGN.md` (`0798f19`, `1a115cf`). Status: design
-     done; implementation not started.
-9. **Backup-only sources through Google Takeout.** Takeout ZIPs are never
-   uploaded as files; the photos and videos inside are imported as media.
-   Covers Google Photos and Snapchat. Status: not started.
-10. **Immich provider.** Tested against a local Immich server. Status: not
-    started.
+| # | Item | Status | Evidence |
+|---|------|--------|----------|
+| 1 | Provider capabilities; UI shows only what the active source supports | Done | `20b1a97`, `capabilities` tests |
+| 2 | Provider-neutral file permissions (delete, rename, move) | Done | `2e385f1` |
+| 3 | Several accounts in an account registry | Done | `1eb1d7b`, `08da6ae`, `account_registry_test` |
+| 4 | One controller per account | Done | `b1f2923`, `account_controllers_test` |
+| 5 | Combined timeline across accounts, duplicates shown once | Done | `94f8930`, `3c442e5`, `merged_timeline_test`, `combined_library_test` |
+| 6 | Shell routes open, favorite, share, delete to the owning account | Partly verified | `4a7510d`, `20f951b`. Device-verified: two-account timeline, per-owner previews, bulk favorite on the owning account's server. Open, share and delete routing not yet device-verified |
+| 7 | Device-level phone library and backup services shared by accounts | Done | `25f9107`, `device_services_test`; app startup passes them (`9f813ce`) |
+| 8 | Account-level backup with any-to-any rules | Done | Routing `a83e011`; account-to-account `4d65ae8`; account-to-device `c0e87f7`; end-to-end test `e3012a3` |
+| 9 | Takeout exports as backup sources, imported as media, never uploaded as files | Engine done; in-app picker committed | Reader `f08fc41`, upload and route `093951c`, picker `660e97f`, `archive_rule_test`, `archive_upload_test`, `takeout_archive_test`. Picker not yet device-verified |
+| 10 | Immich provider, tested against a server | Done (adapter); sign-in in app committed | Client `73a60eb`, adapter `21e35d2`, routing and sign-in `ffe562c`. Live tests against Immich 3.4.2 |
+
+## Known gaps
+
+- Immich: folders, sharing, people, maps, trash and browser sign-in are not
+  supported and are reported as unsupported in its capabilities.
+- Takeout: exports with two files of the same name in different albums collide
+  (the second is refused and counted as a failure).
+- Open, share and delete routing and the Takeout picker still need device
+  verification.
+
 ## Verification for every step
 
 - Full unit suite passes (`flutter test`).
