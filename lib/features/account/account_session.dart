@@ -4,6 +4,7 @@ import '../../app/status_sink.dart';
 import '../../core/cloud/cloud_backend.dart';
 import '../../diagnostics.dart';
 import '../../models.dart';
+import '../../providers/routing_backend.dart';
 import 'account_registry.dart';
 import 'browser_login.dart';
 import 'session_store.dart';
@@ -71,6 +72,34 @@ class AccountSession {
       }
     }
     return (account: restored, current: current());
+  }
+
+  /// Signs in to an Immich server with an API key. Needs a client that routes
+  /// to Immich.
+  Future<void> immichLogin(String server, String apiKey) async {
+    final version = ++_version;
+    signingIn = true;
+    status.error = null;
+    onChanged();
+    try {
+      final routing = client;
+      if (routing is! RoutingCloudBackend) {
+        throw const CloudException('Immich sign-in is not available here.');
+      }
+      final result = await routing.authenticateImmich(
+        normalizeServer(server),
+        apiKey,
+      );
+      if (version != _version) return;
+      await _accept(result);
+    } catch (e) {
+      if (version == _version) status.error = errorMessage(e);
+    } finally {
+      if (version == _version) {
+        signingIn = false;
+        onChanged();
+      }
+    }
   }
 
   Future<void> passwordLogin(

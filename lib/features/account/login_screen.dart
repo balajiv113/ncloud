@@ -155,6 +155,17 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                         child: const Text('Sign in with app password'),
                       ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Immich server? Paste an API key from its account settings '
+                        'in the app-password field above and use this instead.',
+                      ),
+                      TextButton(
+                        onPressed: c.signingIn
+                            ? null
+                            : () => c.immichLogin(_server.text, _password.text),
+                        child: const Text('Sign in to Immich with API key'),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 24),

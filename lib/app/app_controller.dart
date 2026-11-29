@@ -454,6 +454,10 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> passwordLogin(String server, String user, String password) =>
       _session.passwordLogin(server, user, password);
 
+  /// Signs in to an Immich server with an API key.
+  Future<void> immichLogin(String server, String apiKey) =>
+      _session.immichLogin(server, apiKey);
+
   Future<void> browserLogin(
     String server,
     Future<bool> Function(Uri) openBrowser,
