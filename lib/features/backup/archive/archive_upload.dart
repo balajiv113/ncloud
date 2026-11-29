@@ -23,6 +23,9 @@ class ArchiveUpload {
     required List<String> targetPath,
   }) async {
     final result = ArchiveUploadResult();
+    for (var depth = 1; depth <= targetPath.length; depth++) {
+      await client.ensureFolder(target, targetPath.sublist(0, depth));
+    }
     final existing = await _existing(target, targetPath, targetPath);
     for (final item in archive.media()) {
       final name = _nameFor(item, existing);
