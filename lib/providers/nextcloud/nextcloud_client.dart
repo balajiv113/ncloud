@@ -54,7 +54,12 @@ extension NextcloudAuthorization on Account {
 }
 
 class NextcloudClient
-    implements CloudBackend, CloudDescribed, CloudSearch, ResumableUploads {
+    implements
+        CloudBackend,
+        CloudDescribed,
+        CloudSearch,
+        CloudChecksums,
+        ResumableUploads {
   @override
   CloudCapabilities get capabilities => CloudCapabilities.all;
 
@@ -2256,6 +2261,104 @@ class NextcloudClient
       sha1: sha1,
     );
   }
+
+  @override
+  Future<ChecksumListing> checksumListing(
+    Account account,
+    List<String> path,
+  ) async {
+    final response = await _request(
+      'PROPFIND',
+      davUri(account, path),
+      account: account,
+      headers: {'Depth': '1', 'Content-Type': 'application/xml; charset=utf-8'},
+      body: '''
+        <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+          <d:prop><d:resourcetype/><d:getetag/><oc:checksums/></d:prop>
+        </d:propfind>
+      ''',
+    );
+    _expect(response, {207});
+    return parseChecksumListing(response.body, account, path);
+  }
+
+  /// Reads a Depth 1 listing of [path]: the folder's own revision, its files
+  /// with their stored SHA-1s, and its subfolders. Paths outside the account's
+  /// files are skipped, as in [parseFiles].
+  static ChecksumListing parseChecksumListing(
+    String source,
+    Account account,
+    List<String> path,
+  ) {
+    final root = serverEndpoint(account.server, [
+      'remote.php',
+      'dav',
+      'files',
+      account.userId,
+    ]).pathSegments;
+    String? revision;
+    final files = <RemoteChecksum>[];
+    final folders = <List<String>>[];
+    for (final response in XmlDocument.parse(
+      source,
+    ).findAllElements('response', namespaceUri: 'DAV:')) {
+      final href = response.getElement('href', namespaceUri: 'DAV:')?.innerText;
+      if (href == null) continue;
+      final uri = Uri.parse(href);
+      if (uri.hasAuthority && uri.origin != account.server.origin) continue;
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segments.length < root.length) continue;
+      if (List.generate(
+        root.length,
+        (i) => segments[i] == root[i],
+      ).contains(false)) {
+        continue;
+      }
+      final entry = segments.sublist(root.length);
+      if (entry.any((s) => s == '.' || s == '..' || s.contains('/'))) {
+        continue;
+      }
+      final prop = response
+          .findElements('propstat', namespaceUri: 'DAV:')
+          .where(
+            (p) => RegExp(r'\s200(?:\s|\$)').hasMatch(
+              p.getElement('status', namespaceUri: 'DAV:')?.innerText ?? '',
+            ),
+          )
+          .map((p) => p.getElement('prop', namespaceUri: 'DAV:'))
+          .nonNulls
+          .firstOrNull;
+      if (prop == null) continue;
+      if (entry.length == path.length && pathStartsWith(entry, path)) {
+        revision = prop.getElement('getetag', namespaceUri: 'DAV:')?.innerText;
+        continue;
+      }
+      if (entry.length != path.length + 1 || !pathStartsWith(entry, path)) {
+        continue;
+      }
+      final isFolder =
+          prop
+              .getElement('resourcetype', namespaceUri: 'DAV:')
+              ?.findElements('collection', namespaceUri: 'DAV:')
+              .isNotEmpty ??
+          false;
+      if (isFolder) {
+        folders.add(entry);
+      } else {
+        files.add(RemoteChecksum(entry, _sha1Of(prop)));
+      }
+    }
+    return ChecksumListing(revision: revision, files: files, folders: folders);
+  }
+
+  /// The SHA-1 the server holds for a file, from its `oc:checksums` property.
+  static String? _sha1Of(XmlElement prop) => prop
+      .getElement('checksums', namespaceUri: 'http://owncloud.org/ns')
+      ?.findAllElements('checksum', namespaceUri: 'http://owncloud.org/ns')
+      .expand((e) => e.innerText.split(RegExp(r'\s+')))
+      .where((value) => value.toUpperCase().startsWith('SHA1:'))
+      .map((value) => value.substring(5).toLowerCase())
+      .firstOrNull;
 
   @override
   Future<void> ensureFolder(Account account, List<String> path) async {

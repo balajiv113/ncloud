@@ -9,7 +9,8 @@ import 'immich/immich_backend.dart';
 /// Sends each call to the provider that owns its account, so one app can hold
 /// accounts of several providers. Sign-in and saved-account decoding dispatch
 /// on the provider named in the data.
-class RoutingCloudBackend implements CloudBackend, CloudDescribed, CloudSearch {
+class RoutingCloudBackend
+    implements CloudBackend, CloudDescribed, CloudSearch, CloudChecksums {
   RoutingCloudBackend({required this.nextcloud, required this.immich});
 
   final CloudBackend nextcloud;
@@ -50,6 +51,15 @@ class RoutingCloudBackend implements CloudBackend, CloudDescribed, CloudSearch {
   @override
   Future<Account?> pollLogin(Uri server, LoginFlow flow) =>
       nextcloud.pollLogin(server, flow);
+
+  @override
+  Future<ChecksumListing> checksumListing(
+    Account account,
+    List<String> path,
+  ) async => switch (_pick(account)) {
+    final CloudChecksums provider => provider.checksumListing(account, path),
+    _ => throw const CloudException('This account has no checksum listing.'),
+  };
 
   @override
   CloudCapabilities get capabilities => CloudCapabilities.all;

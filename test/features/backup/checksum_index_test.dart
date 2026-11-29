@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/core/cloud/cloud_backend.dart';
 import 'package:ncloud/features/backup/engine/checksum_index.dart';
 
 List<String> hits(ChecksumIndex index, String sha1) => [
@@ -16,7 +17,7 @@ void main() {
           folder: ['Photos', 'Trips'],
           revision: 'r1',
           files: const [
-            IndexedFile(['Photos', 'Trips', 'a.jpg'], 'abc'),
+            RemoteChecksum(['Photos', 'Trips', 'a.jpg'], 'abc'),
           ],
         )
         ..store(
@@ -24,7 +25,7 @@ void main() {
           folder: ['Photos'],
           revision: 'r1',
           files: const [
-            IndexedFile(['Photos', 'b.jpg'], 'def'),
+            RemoteChecksum(['Photos', 'b.jpg'], 'def'),
           ],
         );
 
@@ -41,7 +42,7 @@ void main() {
         folder: ['Photos'],
         revision: 'r1',
         files: const [
-          IndexedFile(['Photos', 'a.jpg'], 'abc'),
+          RemoteChecksum(['Photos', 'a.jpg'], 'abc'),
         ],
       )
       ..store(
@@ -49,7 +50,7 @@ void main() {
         folder: ['Photos', 'Copy'],
         revision: 'r7',
         files: const [
-          IndexedFile(['Photos', 'Copy', 'a.jpg'], 'abc'),
+          RemoteChecksum(['Photos', 'Copy', 'a.jpg'], 'abc'),
         ],
       );
 
@@ -63,7 +64,7 @@ void main() {
         folder: ['Photos'],
         revision: 'r1',
         files: const [
-          IndexedFile(['Photos', 'a.jpg'], null),
+          RemoteChecksum(['Photos', 'a.jpg'], null),
         ],
       );
 
@@ -100,7 +101,7 @@ void main() {
         folder: ['Photos'],
         revision: 'r1',
         files: const [
-          IndexedFile(['Photos', 'a.jpg'], 'abc'),
+          RemoteChecksum(['Photos', 'a.jpg'], 'abc'),
         ],
       )
       ..store(
@@ -108,7 +109,7 @@ void main() {
         folder: ['Photos'],
         revision: 'r1',
         files: const [
-          IndexedFile(['Photos', 'a.jpg'], 'abc'),
+          RemoteChecksum(['Photos', 'a.jpg'], 'abc'),
         ],
       );
 

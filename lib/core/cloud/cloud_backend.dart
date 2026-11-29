@@ -256,6 +256,34 @@ abstract interface class CloudSearch {
   Future<List<CloudFile>> search(Account account, CloudSearchQuery query);
 }
 
+/// A file on the server and the SHA-1 the server stores for it, when it has one.
+class RemoteChecksum {
+  const RemoteChecksum(this.path, this.sha1);
+
+  final List<String> path;
+  final String? sha1;
+}
+
+/// What a folder holds, read from metadata only: its own revision, the files
+/// directly in it with their stored SHA-1s, and the folders directly in it.
+class ChecksumListing {
+  const ChecksumListing({
+    required this.revision,
+    required this.files,
+    required this.folders,
+  });
+
+  final String? revision;
+  final List<RemoteChecksum> files;
+  final List<List<String>> folders;
+}
+
+/// Lists a folder's stored checksums without downloading any file. Providers
+/// that can do this implement it; the rest are left out of the index.
+abstract interface class CloudChecksums {
+  Future<ChecksumListing> checksumListing(Account account, List<String> path);
+}
+
 abstract interface class CloudBackend {
   void close();
 

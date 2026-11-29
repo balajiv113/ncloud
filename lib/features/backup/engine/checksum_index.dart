@@ -1,11 +1,4 @@
-/// One file in a cloud folder, as the server reports it: its path, and the
-/// SHA-1 the server stores for it when it has one.
-class IndexedFile {
-  const IndexedFile(this.path, this.sha1);
-
-  final List<String> path;
-  final String? sha1;
-}
+import '../../../core/cloud/cloud_backend.dart';
 
 /// The SHA-1 index of the cloud folders that can hold a phone album's photos,
 /// per account. A folder is cached with the revision it was read at, so it is
@@ -19,7 +12,7 @@ class ChecksumIndex {
     required String account,
     required List<String> folder,
     required String revision,
-    required List<IndexedFile> files,
+    required List<RemoteChecksum> files,
   }) {
     final folders = _accounts.putIfAbsent(account, () => {});
     folders[folder.join('/')] = _Folder(revision, files);
@@ -53,5 +46,5 @@ class _Folder {
   const _Folder(this.revision, this.files);
 
   final String revision;
-  final List<IndexedFile> files;
+  final List<RemoteChecksum> files;
 }
