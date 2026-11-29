@@ -44,12 +44,25 @@ Checked against the recorded evidence above:
 
 Limits that remain:
 
-- Android (emulator `ncloud_test`, API 35): the app builds and runs, and
-  sign-in to `ncloud-ci` works through a test CA added to the emulator's
-  Conscrypt store. Timeline thumbnails show "Preview unavailable" and do not
-  load, even though the same preview request succeeds from the host. The cause
-  is not found. Open, favorite, share, delete and the Takeout import are NOT
-  verified on Android.
+- Android (emulator `ncloud_test`, API 35, two accounts signed in through a
+  test CA added to the emulator's Conscrypt store):
+  - Thumbnails "Preview unavailable": cause found. The Takeout test files
+    uploaded earlier have fake PNG bytes (`IMG.png` begins with the PNG
+    signature and then text), so the server cannot make a preview. The
+    server's preview request for them returns 404. Real images (`seed-*`,
+    `second-*`) load. Not a client bug.
+  - Open: verified. Opening `second-1.png` from the timeline shows the viewer
+    ("4 of 224").
+  - Favorite: verified. `second/second-1.png` 0→1; `second/second-3.png` and
+    `ncloud-ci` `seed-1.png` unchanged.
+  - Delete: verified. `second-3.png` removed from the second account's server;
+    `ncloud-ci` `seed-1.png` still present.
+  - Share: NOT verified. "Download original & share" launched the Android
+    chooser (`ChooserActivity` in logcat), but the chooser process failed to
+    start on the emulator and was killed. No completed share.
+  - Takeout import: NOT verified. The Android document picker opens, but this
+    emulator shows only Recent and no Downloads entry, so the staged
+    `takeout-test.zip` (in `/sdcard/Download`) cannot be selected.
 - Decision: Takeout rules are unsupported under an active Immich account.
   Immich has no folders, so an import needs a Nextcloud account to be active. Immich accounts still report folders, sharing, people, maps and trash as unsupported.
 - Device checks used a temporary `Info.plist` file-sharing key to expose the
