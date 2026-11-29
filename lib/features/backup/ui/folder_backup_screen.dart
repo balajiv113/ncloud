@@ -151,6 +151,31 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     if (confirmed == true) await _perform(() => sync.backUpAgain(pair));
   }
 
+  /// Removes a backup rule. Files already on the server stay where they are.
+  Future<void> _deleteRule(FolderPair pair) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${pair.name}?'),
+        content: const Text(
+          'This removes the backup rule. Nothing is deleted from your phone or '
+          'your server.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete rule'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _perform(() => sync.forget(pair));
+  }
+
   Future<void> _perform(Future<void> Function() operation) async {
     try {
       await operation();
@@ -261,6 +286,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   onSelected: (choice) => switch (choice) {
                     'preview' => _preview(pair, start: false),
                     'remove' => _removeFromPhone(pair),
+                    'delete' => _deleteRule(pair),
                     _ => _backUpAgain(pair),
                   },
                   itemBuilder: (_) => [
@@ -277,6 +303,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                         value: 'remove',
                         child: Text('Remove from this phone…'),
                       ),
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Delete backup rule'),
+                    ),
                   ],
                 ),
               ],
