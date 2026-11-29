@@ -44,8 +44,13 @@ Checked against the recorded evidence above:
 
 Limits that remain:
 
-- Android device checks were not run on this pass; only the iOS Simulator.
-- Immich has no folders, so a Takeout rule can only run under a Nextcloud
-  account. Immich accounts still report folders, sharing, people, maps and trash as unsupported.
+- Android (emulator `ncloud_test`, API 35): the app builds and runs, and
+  sign-in to `ncloud-ci` works through a test CA added to the emulator's
+  Conscrypt store. Timeline thumbnails show "Preview unavailable" and do not
+  load, even though the same preview request succeeds from the host. The cause
+  is not found. Open, favorite, share, delete and the Takeout import are NOT
+  verified on Android.
+- Decision: Takeout rules are unsupported under an active Immich account.
+  Immich has no folders, so an import needs a Nextcloud account to be active. Immich accounts still report folders, sharing, people, maps and trash as unsupported.
 - Device checks used a temporary `Info.plist` file-sharing key to expose the
   test ZIP to the picker. It was reverted before each commit.
