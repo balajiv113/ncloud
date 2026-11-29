@@ -15,14 +15,13 @@ Google Drive and Google Photos are out of scope (removed at the user's request).
 | 7 | Device-level phone library and backup services shared by accounts | Done | `25f9107`, `device_services_test`; app startup passes them (`9f813ce`) |
 | 8 | Account-level backup with any-to-any rules | Done | Routing `a83e011`; account-to-account `4d65ae8`; account-to-device `c0e87f7`; end-to-end test `e3012a3` |
 | 9 | Takeout exports as backup sources, imported as media, never uploaded as files | Engine done; in-app picker committed | Reader `f08fc41`, upload and route `093951c`, picker `660e97f`, `archive_rule_test`, `archive_upload_test`, `takeout_archive_test`. Picker not yet device-verified |
-| 10 | Immich provider, tested against a server | Done (adapter); sign-in in app committed | Client `73a60eb`, adapter `21e35d2`, routing and sign-in `ffe562c`. Live tests against Immich 3.4.2 |
+| 10 | Immich provider, tested against a server | Done: adapter, sign-in in app, and combined timeline verified on the iOS Simulator | Client `73a60eb`, adapter `21e35d2`, routing and sign-in `ffe562c`. Device: signed in as Admin at `https://localhost:2284`, Immich photos shown in the combined timeline |
 
 ## Known gaps
 
 - Immich: folders, sharing, people, maps, trash and browser sign-in are not
   supported and are reported as unsupported in its capabilities.
 - Takeout: exports with two files of the same name in different albums collide
-  (the second is refused and counted as a failure).
 - Open, share and delete routing and the Takeout picker still need device
   verification.
 
