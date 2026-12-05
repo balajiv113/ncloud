@@ -78,3 +78,16 @@ Limits that remain:
 - Not done: a preview count of existing copies, and downloads to confirm files
   that have no stored SHA-1. Not yet run on a device.
 
+## Accounts: removal and no-account start (iOS Simulator, verified)
+
+- Remove an account that is not active: the account is removed, the active
+  account stays active, and the server is unchanged.
+- Remove the active account: the next saved account becomes active.
+- Remove the last account: Settings shows "Accounts (0)" with the
+  no-account message, and the Photos tab shows the phone's photos.
+- A cold start with no accounts opens to the phone's photos, with no sign-in.
+- Finding: on iOS, saved sign-ins survive an uninstall (they live in the
+  keychain), so a reinstall does not give a clean first run. Remove accounts in
+  the app to start clean.
+- Not verified on Android for these steps.
+
