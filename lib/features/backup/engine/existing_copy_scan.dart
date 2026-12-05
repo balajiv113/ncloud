@@ -48,6 +48,17 @@ class ExistingCopyScan {
   final int maxFolders;
   final Map<String, String?> _hashes = {};
 
+  /// The hashes kept so far, by photo key, for saving between launches.
+  Map<String, String?> get hashes => Map.unmodifiable(_hashes);
+
+  /// Starts from hashes saved by an earlier launch, so only photos with no
+  /// saved hash are read again.
+  void seed(Map<String, String?> saved) => _hashes.addAll(saved);
+
+  /// Forgets the hashes of photos that are no longer on the phone.
+  void keepOnly(Set<String> keys) =>
+      _hashes.removeWhere((key, _) => !keys.contains(key));
+
   /// Indexes every target folder, then matches each photo by its SHA-1.
   /// [sha1Of] is called only for photos whose hash is not kept yet; it returns
   /// null when the phone cannot read the photo, which is never matched.

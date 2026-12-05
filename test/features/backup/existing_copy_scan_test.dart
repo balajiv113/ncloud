@@ -138,4 +138,28 @@ void main() {
 
     expect(cloud.listings, 2);
   });
+
+  test('hashes saved by an earlier launch are not read again', () async {
+    final scan = ExistingCopyScan()..seed({'p1|1': 'abc'});
+    var hashed = 0;
+    final matches = await scan.run(
+      targets: [target],
+      photos: const [PhotoRef('p1', 'p1|1'), PhotoRef('p2', 'p2|1')],
+      sha1Of: (photo) async {
+        hashed++;
+        return 'def';
+      },
+    );
+
+    expect(hashed, 1, reason: 'only the new photo is read');
+    expect(matches['p1']?.path, ['Photos', 'a.jpg']);
+    expect(matches['p2']?.path, ['Photos', 'Trips', 'b.jpg']);
+  });
+
+  test('hashes of photos no longer on the phone are dropped', () async {
+    final scan = ExistingCopyScan()..seed({'gone|1': 'abc', 'kept|1': 'def'});
+    scan.keepOnly({'kept|1'});
+
+    expect(scan.hashes.keys, ['kept|1']);
+  });
 }

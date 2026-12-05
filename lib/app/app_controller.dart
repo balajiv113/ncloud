@@ -109,6 +109,25 @@ class AppController extends ChangeNotifier implements StatusSink {
   bool get existingPromptPending =>
       existingMatches.isNotEmpty && existingAccepted == null;
 
+  static const _hashesDocument = 'existing-hashes-v1';
+  static const _decisionDocument = 'existing-decision-v1';
+  bool _existingLoaded = false;
+
+  /// Restores the saved hashes and the saved answer, once per launch.
+  Future<void> _loadExisting() async {
+    if (_existingLoaded) return;
+    _existingLoaded = true;
+    try {
+      final hashes = await cache?.readDocument(_hashesDocument);
+      final saved = (hashes?['hashes'] as Map?)?.cast<String, String?>();
+      if (saved != null) _existingScan.seed(saved);
+      existingAccepted =
+          (await cache?.readDocument(_decisionDocument))?['accepted'] as bool?;
+    } on Object {
+      // Without the saved state the scan simply starts again.
+    }
+  }
+
   /// Reads the phone, then looks for its photos already in the cloud.
   Future<void> _scanAfterPhone() async {
     await refreshPhone(force: true);
@@ -158,6 +177,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       );
     }
     if (photos.isEmpty) return;
+    await _loadExisting();
     try {
       final matches = await _existingScan.run(
         targets: targets,
@@ -165,7 +185,19 @@ class AppController extends ChangeNotifier implements StatusSink {
         sha1Of: (ref) => hashing.sha1Of(byId[ref.id]!),
       );
       if (_disposed) return;
+      _existingScan.keepOnly({for (final ref in photos) ref.key});
+      await cache?.writeDocument(_hashesDocument, {
+        'hashes': _existingScan.hashes,
+      });
       existingMatches = matches;
+      // A matched photo follows the saved answer, so later launches and new
+      // matches do not ask again.
+      if (existingAccepted != null) {
+        phone.setExisting(
+          existingAccepted! ? matches.keys.toSet() : <String>{},
+        );
+        await phone.load();
+      }
       notifyListeners();
     } on Object {
       // A scan that fails leaves the phone's photos as they are.
@@ -176,6 +208,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// matched photos as backed up; declining keeps them waiting.
   Future<void> resolveExisting({required bool accept}) async {
     existingAccepted = accept;
+    await cache?.writeDocument(_decisionDocument, {'accepted': accept});
     phone.setExisting(accept ? existingMatches.keys.toSet() : <String>{});
     await phone.load();
     notifyListeners();
