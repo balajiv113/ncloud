@@ -371,6 +371,12 @@ jobs:
           xcrun xcresulttool get test-results tests \
             --path "$RUNNER_TEMP/ncloud-ios-tests.xcresult" \
             > "$RUNNER_TEMP/ncloud-ios-test-durations.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-xctest-results
+          path: ${{ runner.temp }}/ncloud-ios-tests.xcresult
+          if-no-files-found: ignore
       - name: Run shared mobile contract and PhotoKit checks without rebuilding
         timeout-minutes: 5
         run: |
