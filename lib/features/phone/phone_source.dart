@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/painting.dart';
 
+import '../backup/engine/fingerprint.dart';
 import '../backup/platform/device_library.dart';
 import '../backup/platform/folder_access.dart';
 import 'phone_photo.dart';
@@ -52,9 +53,16 @@ class PhoneVideo {
   }
 }
 
+/// Works out a phone photo's SHA-1 from its original, by copying it out the
+/// same way a backup does. Only sources that can read originals provide it.
+abstract interface class PhotoHashing {
+  /// The SHA-1 of the photo's original, or null when the phone cannot read it.
+  Future<String?> sha1Of(PhonePhoto photo);
+}
+
 /// Reads the phone's library through the native side, which answers the same
 /// way on Android and on iPhone.
-class NativePhoneSource implements PhoneSource {
+class NativePhoneSource implements PhoneSource, PhotoHashing {
   NativePhoneSource(this._access) {
     NativeFolderAccess.channel.setMethodCallHandler((call) async {
       if (call.method == 'mediaChanged') _changes.add(null);
@@ -66,6 +74,26 @@ class NativePhoneSource implements PhoneSource {
 
   @override
   Stream<void> get changes => _changes.stream;
+
+  @override
+  Future<String?> sha1Of(PhonePhoto photo) async {
+    final copy = await _access.export(
+      DeviceFolder.libraryToken,
+      [photo.album, photo.name],
+      DeviceEntry(
+        photo.name,
+        false,
+        photo.size,
+        photo.taken.millisecondsSinceEpoch,
+        id: photo.id,
+      ),
+    );
+    try {
+      return await _access.checksumOf(copy) ?? await fingerprintOf(copy);
+    } finally {
+      if (await copy.exists()) await copy.delete();
+    }
+  }
 
   @override
   Future<LibraryPermission> permission() => _access.libraryPermission();

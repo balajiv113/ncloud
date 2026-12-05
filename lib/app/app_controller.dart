@@ -13,6 +13,8 @@ import 'status_sink.dart';
 import '../discovery_models.dart';
 import '../core/storage/file_store.dart';
 import '../features/backup/state/backup_controller.dart';
+import '../features/backup/engine/existing_copy_scan.dart';
+import '../features/phone/phone_photo.dart';
 import '../features/phone/phone_timeline.dart';
 import '../features/phone/phone_view.dart';
 import '../core/storage/local_cache.dart';
@@ -93,6 +95,91 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// The phone's photos that the cloud does not have, shown in the Timeline.
   PhoneTimeline get phone => _services.phone;
+
+  final ExistingCopyScan _existingScan = ExistingCopyScan();
+
+  /// The phone's photos the cloud already has, by content, from the last scan.
+  Map<String, CopyMatch> existingMatches = const {};
+
+  /// What the user chose about those photos: true to count them as backed up,
+  /// false to keep them waiting. Null until they are asked.
+  bool? existingAccepted;
+
+  /// Whether the question about existing cloud copies is still open.
+  bool get existingPromptPending =>
+      existingMatches.isNotEmpty && existingAccepted == null;
+
+  /// Reads the phone, then looks for its photos already in the cloud.
+  Future<void> _scanAfterPhone() async {
+    await refreshPhone(force: true);
+    await scanExisting();
+  }
+
+  /// Matches the phone's photos not yet backed up with the cloud copies, by
+  /// content. Runs only with an account and a phone that can read originals.
+  Future<void> scanExisting() async {
+    final hashing = phone.hashing;
+    if (hashing == null || _disposed) return;
+    final CloudChecksums? listing = switch (client) {
+      final CloudChecksums checks => checks,
+      _ => null,
+    };
+    if (listing == null) return;
+    final targets = [
+      for (final saved in savedAccounts)
+        ScanTarget(
+          session: saved,
+          client: listing,
+          roots: [
+            saved.photoRoot ?? const ['Photos'],
+          ],
+        ),
+    ];
+    if (targets.isEmpty) return;
+    final photos = <PhotoRef>[];
+    final byId = <String, PhonePhoto>{};
+    for (final file in phone.all.files) {
+      final on = file.onPhone!;
+      final taken =
+          file.taken ?? file.modified ?? DateTime.fromMillisecondsSinceEpoch(0);
+      byId[on.id] = PhonePhoto(
+        id: on.id,
+        name: file.name,
+        size: file.size,
+        taken: taken,
+        isVideo: file.contentType.startsWith('video'),
+        album: on.album,
+      );
+      photos.add(
+        PhotoRef(
+          on.id,
+          '${on.id}|${file.size}|${taken.millisecondsSinceEpoch}',
+        ),
+      );
+    }
+    if (photos.isEmpty) return;
+    try {
+      final matches = await _existingScan.run(
+        targets: targets,
+        photos: photos,
+        sha1Of: (ref) => hashing.sha1Of(byId[ref.id]!),
+      );
+      if (_disposed) return;
+      existingMatches = matches;
+      notifyListeners();
+    } on Object {
+      // A scan that fails leaves the phone's photos as they are.
+    }
+  }
+
+  /// Answers the question about existing cloud copies. Accepting counts the
+  /// matched photos as backed up; declining keeps them waiting.
+  Future<void> resolveExisting({required bool accept}) async {
+    existingAccepted = accept;
+    phone.setExisting(accept ? existingMatches.keys.toSet() : <String>{});
+    await phone.load();
+    notifyListeners();
+  }
 
   /// How long what was read from the phone is still good when the screens only
   /// ask for it again. A change in the library or the end of a backup does not
@@ -428,10 +515,10 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (restored.account != null) account = restored.account;
     if (!connected) starting = false;
     notifyListeners();
-    if (!connected) unawaited(refreshPhone(force: true));
+    if (!connected) unawaited(_scanAfterPhone());
     if (connected) {
       setSyncForeground(true);
-      unawaited(refreshPhone(force: true));
+      unawaited(_scanAfterPhone());
       try {
         await cache?.readOfflineListing(_browser.offlineListingKey);
       } catch (e) {
@@ -485,6 +572,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     setSyncForeground(true);
     target = const TimelineTarget();
     final preparation = warmUp.prepare();
+    unawaited(_scanAfterPhone());
     unawaited(_albums.load());
     unawaited(loadPeople());
     unawaited(_shared.load());
