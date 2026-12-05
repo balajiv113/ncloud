@@ -696,6 +696,33 @@ class _Uploader {
         // The same content may already be on the server under another path: a
         // photo that moved on the device, or a copy of one. Recognise it.
         if (await _reuseKnown(item, fingerprint, size)) return;
+        // The same photo may already sit at the target path, from an earlier
+        // backup or a copy made elsewhere. Confirm it by content, before any
+        // bytes are sent.
+        final listed = await _listingOf([
+          ...pair.cloudRoot,
+          ...path.sublist(0, path.length - 1),
+        ]);
+        if (listed?[path.last]?.sha1 == fingerprint) {
+          final here = await _client.stat(session, [
+            ...pair.cloudRoot,
+            ...path,
+          ]);
+          if (here != null &&
+              !here.isDirectory &&
+              here.size == size &&
+              here.etag?.isNotEmpty == true) {
+            await _record(
+              item,
+              path,
+              '${here.etag}|${here.size}',
+              fingerprint,
+              size,
+            );
+            _progress.wasOnServer(size, engine._clock());
+            return;
+          }
+        }
         var target = path;
         for (var renamed = 0; ; renamed++) {
           await _ensureParents(target);
@@ -950,6 +977,29 @@ class _Uploader {
   /// older version carries no checksum, so its content is read back and
   /// compared; that is slower, but it is the only way to be sure it is the same
   /// file and not a different one with the same name and size.
+  /// The files of one cloud folder with their stored SHA-1s, listed once per
+  /// run. Null when the provider cannot list checksums, so the upload checks
+  /// its target as it always has.
+  final Map<String, Map<String, RemoteChecksum>> _listings = {};
+
+  Future<Map<String, RemoteChecksum>?> _listingOf(List<String> folder) async {
+    final key = folder.join('/');
+    if (_listings.containsKey(key)) return _listings[key];
+    final CloudChecksums? checks = switch (_client) {
+      final CloudChecksums c => c,
+      _ => null,
+    };
+    if (checks == null) return null;
+    try {
+      final listing = await checks.checksumListing(session, folder);
+      return _listings[key] = {
+        for (final file in listing.files) file.path.last: file,
+      };
+    } on CloudException {
+      return _listings[key] = const {};
+    }
+  }
+
   Future<bool> _holds(
     RemoteStat existing,
     List<String> path,

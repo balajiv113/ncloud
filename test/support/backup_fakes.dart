@@ -8,7 +8,7 @@ import 'package:ncloud/models.dart';
 
 /// A server that counts the work it is asked to do, and can be told to fail in
 /// specific ways, so tests can check cost and error handling.
-class FakeServer implements CloudBackend, ResumableUploads {
+class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
   FakeServer() {
     folders.addAll(['', 'Backup']);
   }
@@ -31,6 +31,24 @@ class FakeServer implements CloudBackend, ResumableUploads {
   FutureOr<void> Function(List<String> path, int attempt)? beforeUpload;
   final _attempts = <String, int>{};
   int _revision = 0;
+
+  @override
+  Future<ChecksumListing> checksumListing(
+    Account account,
+    List<String> path,
+  ) async {
+    final prefix = path.isEmpty ? '' : '${path.join('/')}/';
+    return ChecksumListing(
+      revision: 'rev',
+      files: [
+        for (final entry in files.entries)
+          if (entry.key.startsWith(prefix) &&
+              !entry.key.substring(prefix.length).contains('/'))
+            RemoteChecksum(entry.key.split('/'), entry.value.sha1),
+      ],
+      folders: const [],
+    );
+  }
 
   void put(String path, List<int> bytes, {String? sha1}) {
     final parts = path.split('/');

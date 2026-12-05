@@ -194,6 +194,15 @@ void main() {
       expect(progress.alreadyBackedUp, 1);
     });
 
+    test('a listed copy is confirmed before any bytes are sent', () async {
+      device.add('a.jpg', bytes(5));
+      server.put('Backup/Camera/a.jpg', bytes(5), sha1: sha1Of(bytes(5)));
+      await run();
+      expect(server.uploadLog, isEmpty);
+      expect(progress.transferred, 0);
+      expect(progress.recognised, 1);
+    });
+
     test('different content is kept beside it, never overwritten', () async {
       device.add('a.jpg', bytes(5));
       server.put('Backup/Camera/a.jpg', bytes(9), sha1: sha1Of(bytes(9)));

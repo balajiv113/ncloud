@@ -69,22 +69,6 @@ class PhoneTimeline {
   /// The photos that are only on the phone, newest first.
   List<CloudFile> get files => _all.files;
 
-  /// The photos found in the cloud by content, and accepted: they count as
-  /// backed up, so they leave the phone's photos.
-  Set<String> _existing = const {};
-
-  /// Marks [ids] as already in the cloud, or none. Takes effect on the next
-  /// [load].
-  void setExisting(Set<String> ids) => _existing = ids;
-
-  /// The phone's photo reader, when it can read originals for hashing.
-  PhotoHashing? get hashing {
-    return switch (_source) {
-      final PhotoHashing hashing => hashing,
-      _ => null,
-    };
-  }
-
   /// Reads the phone again. Returns whether anything shown changed.
   Future<bool> load() async {
     final library = _library;
@@ -93,9 +77,7 @@ class PhoneTimeline {
     final entries = await library.entries();
     return _replace([
       for (final entry in entries)
-        if (entry.state != BackupState.backedUp &&
-            !_existing.contains(entry.photo.id))
-          entry,
+        if (entry.state != BackupState.backedUp) entry,
     ]);
   }
 
