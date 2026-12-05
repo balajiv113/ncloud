@@ -2243,15 +2243,7 @@ class NextcloudClient
     if (props == null) return null;
     String? text(String name, [String ns = 'DAV:']) =>
         props.getElement(name, namespaceUri: ns)?.innerText;
-    // The server lists every checksum it holds in one element, separated by
-    // spaces, in no fixed order.
-    final sha1 = props
-        .getElement('checksums', namespaceUri: 'http://owncloud.org/ns')
-        ?.findAllElements('checksum', namespaceUri: 'http://owncloud.org/ns')
-        .expand((e) => e.innerText.split(RegExp(r'\s+')))
-        .where((value) => value.toUpperCase().startsWith('SHA1:'))
-        .map((value) => value.substring(5).toLowerCase())
-        .firstOrNull;
+    final sha1 = _sha1Of(props);
     return RemoteStat(
       isDirectory: props
           .findAllElements('collection', namespaceUri: 'DAV:')

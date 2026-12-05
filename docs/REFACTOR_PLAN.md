@@ -67,3 +67,14 @@ Limits that remain:
   Immich has no folders, so an import needs a Nextcloud account to be active. Immich accounts still report folders, sharing, people, maps and trash as unsupported.
 - Device checks used a temporary `Info.plist` file-sharing key to expose the
   test ZIP to the picker. It was reverted before each commit.
+
+## Existing cloud copies
+
+- During a backup run, each target folder is listed once with its stored
+  checksums. A phone file whose SHA-1 matches a listed file is confirmed (size
+  and etag) and recorded as already backed up, before any bytes are sent.
+- A file with no stored SHA-1 goes through the upload check, which compares
+  content after the upload attempt.
+- Not done: a preview count of existing copies, and downloads to confirm files
+  that have no stored SHA-1. Not yet run on a device.
+
