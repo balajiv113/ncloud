@@ -63,6 +63,10 @@ class _Item {
   /// Whether an earlier run recorded a failure for it, to be cleared on success.
   bool hadFailure = false;
 
+  /// Whether the cloud was checked for this file before its upload, so the
+  /// upload does not check it again.
+  bool checkedInCloud = false;
+
   /// What the file holds while it is tried, and kept across retries: its row on
   /// the card, the temporary copy and its fingerprint, and the copy space
   /// reserved for it. They are given back when the file is finished with.
@@ -416,6 +420,13 @@ class SyncEngine {
     );
     final worker = _Uploader(this, session, pair, _limit);
     try {
+      // Files already in the cloud are settled first, so only the rest upload.
+      _status('Checking cloud copies');
+      final settled = await worker.settleExisting(todo);
+      todo.removeWhere(settled.contains);
+      progress.toUpload = todo.length;
+      progress.bytesTotal = _bytes(todo);
+      _status('Uploading');
       // More workers than uploads at once: while some files upload, others are
       // being copied off the phone and checked, so the connection is never
       // waiting for the next file.
@@ -696,43 +707,8 @@ class _Uploader {
         // The same content may already be on the server under another path: a
         // photo that moved on the device, or a copy of one. Recognise it.
         if (await _reuseKnown(item, fingerprint, size)) return;
-        // The same photo may already sit at the target path, from an earlier
-        // backup or a copy made elsewhere. Confirm it by content, before any
-        // bytes are sent.
-        final folder = await _listingOf([
-          ...pair.cloudRoot,
-          ...path.sublist(0, path.length - 1),
-        ]);
-        final twin = folder?.bySha1[fingerprint];
-        // A copy with no stored SHA-1 is confirmed by download, so only the
-        // few same-size files in the folder are read, and only for a photo that
-        // would otherwise be uploaded.
-        final candidates = twin != null
-            ? [twin]
-            : [
-                for (final file in folder?.files ?? const <RemoteChecksum>[])
-                  if (file.sha1 == null &&
-                      file.size == size &&
-                      file.path.last != path.last)
-                    file,
-              ].take(_maxDownloadedTwins);
-        for (final candidate in candidates) {
-          final here = await _client.stat(session, candidate.path);
-          if (here == null ||
-              here.isDirectory ||
-              here.size != size ||
-              here.etag?.isNotEmpty != true) {
-            continue;
-          }
-          if (!await _holds(here, candidate.path, fingerprint)) continue;
-          await _record(
-            item,
-            candidate.path.sublist(pair.cloudRoot.length),
-            '${here.etag}|${here.size}',
-            fingerprint,
-            size,
-          );
-          _progress.wasOnServer(size, engine._clock());
+        if (!item.checkedInCloud &&
+            await _alreadyInCloud(item, fingerprint, size)) {
           return;
         }
         var target = path;
@@ -989,6 +965,114 @@ class _Uploader {
   /// older version carries no checksum, so its content is read back and
   /// compared; that is slower, but it is the only way to be sure it is the same
   /// file and not a different one with the same name and size.
+  /// Whether the cloud already holds this content in the file's folder: by a
+  /// stored SHA-1, or by downloading one same-size look-alike with no stored
+  /// SHA-1. A match is recorded, so nothing is sent for it.
+  Future<bool> _alreadyInCloud(_Item item, String fingerprint, int size) async {
+    final path = item.path;
+    final folder = await _listingOf([
+      ...pair.cloudRoot,
+      ...path.sublist(0, path.length - 1),
+    ]);
+    final twin = folder?.bySha1[fingerprint];
+    // A look-alike is downloaded only for a photo that would otherwise upload,
+    // and only the first one, so a folder of similar photos costs little.
+    final candidates = twin != null
+        ? [twin]
+        : [
+            for (final file in folder?.files ?? const <RemoteChecksum>[])
+              if (file.sha1 == null &&
+                  file.size == size &&
+                  file.path.last != path.last)
+                file,
+          ].take(_maxDownloadedTwins);
+    for (final candidate in candidates) {
+      final here = await _client.stat(session, candidate.path);
+      if (here == null ||
+          here.isDirectory ||
+          here.size != size ||
+          here.etag?.isNotEmpty != true) {
+        continue;
+      }
+      if (!await _holds(here, candidate.path, fingerprint)) continue;
+      await _record(
+        item,
+        candidate.path.sublist(pair.cloudRoot.length),
+        '${here.etag}|${here.size}',
+        fingerprint,
+        size,
+      );
+      _progress.wasOnServer(size, engine._clock());
+      return true;
+    }
+    return false;
+  }
+
+  /// Settles the files already in the cloud before any upload starts, and
+  /// returns them. A file is copied and hashed only when its folder holds a
+  /// file of the same size; the copy of a file that is still to upload is kept
+  /// for the upload.
+  Future<Set<_Item>> settleExisting(List<_Item> items) async {
+    final settled = <_Item>{};
+    for (final item in items) {
+      engine.check(pair);
+      try {
+        if (await _settleOne(item)) settled.add(item);
+      } on SyncStopped {
+        rethrow;
+      } on Object {
+        // The upload reports a file it cannot read, as it always has.
+        continue;
+      }
+    }
+    return settled;
+  }
+
+  Future<bool> _settleOne(_Item item) async {
+    final size = item.entry.size;
+    final folder = await _listingOf([
+      ...pair.cloudRoot,
+      ...item.path.sublist(0, item.path.length - 1),
+    ]);
+    if (!(folder?.files.any((file) => file.size == size) ?? false)) {
+      return false;
+    }
+    final active = item.active ??= _progress.start(item.entry.name, size);
+    final File copy =
+        item.staged ??
+        await _stage<File>(
+          active,
+          ActiveFile.copy,
+          () => _copyOut(item.path, item.entry, active),
+        );
+    item.staged = copy;
+    final fingerprint = item.fingerprint ??= await _stage<String>(
+      active,
+      ActiveFile.check,
+      () => _fingerprintOf(copy),
+    );
+    item.checkedInCloud = true;
+    // A file moved or copied on the device is recognised first, so it moves
+    // on the server rather than being recorded in its old place.
+    if (await _reuseKnown(item, fingerprint, size) ||
+        await _alreadyInCloud(item, fingerprint, size)) {
+      if (await copy.exists()) await copy.delete();
+      item.staged = null;
+      return true;
+    }
+    return false;
+  }
+
+  /// The SHA-1 of a copy: the one the device took while copying, or else read
+  /// from the copy.
+  Future<String> _fingerprintOf(File copy) async {
+    final known = switch (_access) {
+      final StagedChecksums checks => await checks.checksumOf(copy),
+      _ => null,
+    };
+    return known ?? await fingerprintOf(copy);
+  }
+
   /// The files of one cloud folder with their stored SHA-1s, listed once per
   /// run. Null when the provider cannot list checksums, so the upload checks
   /// its target as it always has.
