@@ -188,7 +188,12 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     await tester.tap(find.byTooltip('Edit Camera'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Remove backup'));
+    await tester.dragUntilVisible(
+      find.text('Remove backup'),
+      find.byType(Scrollable).first,
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Remove backup'));
     await tester.pumpAndSettle();
     expect(sync.pairs, isEmpty);
