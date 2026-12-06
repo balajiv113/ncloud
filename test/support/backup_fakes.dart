@@ -27,6 +27,9 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
   int folderRequests = 0;
   final uploadLog = <({List<String> path, String? sha1, DateTime? modified})>[];
 
+  /// When each file was last changed, for the files a test gives one.
+  final modifiedAt = <String, DateTime>{};
+
   /// Runs before each upload; throw to make the server fail it.
   FutureOr<void> Function(List<String> path, int attempt)? beforeUpload;
   final _attempts = <String, int>{};
@@ -48,13 +51,14 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
               entry.key.split('/'),
               entry.value.sha1,
               size: entry.value.size,
+              modified: modifiedAt[entry.key],
             ),
       ],
       folders: const [],
     );
   }
 
-  void put(String path, List<int> bytes, {String? sha1}) {
+  void put(String path, List<int> bytes, {String? sha1, DateTime? modified}) {
     final parts = path.split('/');
     for (var i = 1; i < parts.length; i++) {
       folders.add(parts.take(i).join('/'));
@@ -65,6 +69,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
       etag: '"${++_revision}"',
       sha1: sha1,
     );
+    if (modified != null) modifiedAt[path] = modified;
   }
 
   @override
@@ -89,7 +94,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
     if (sha1 != null && sha1 != sha1Of(data)) {
       throw const CloudException('checksum mismatch', statusCode: 400);
     }
-    put(name, data, sha1: dropFingerprints ? null : sha1);
+    put(name, data, sha1: dropFingerprints ? null : sha1, modified: modified);
     uploads++;
     uploadLog.add((path: path, sha1: sha1, modified: modified));
     return UploadResult(etag: files[name]!.etag);
@@ -140,7 +145,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
     if (sha1 != sha1Of(data)) {
       throw const CloudException('checksum mismatch', statusCode: 400);
     }
-    put(name, data, sha1: dropFingerprints ? null : sha1);
+    put(name, data, sha1: dropFingerprints ? null : sha1, modified: modified);
     pieces.remove(name);
     uploads++;
     uploadLog.add((path: path, sha1: sha1, modified: modified));

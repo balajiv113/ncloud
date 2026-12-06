@@ -71,6 +71,7 @@ class MemoryBackupController extends BackupController {
     DeviceFolder folder,
     List<String> remote, {
     bool wifiOnly = true,
+    bool trustNameSize = false,
     SyncRules rules = const SyncRules.all(),
     int uploadConcurrency = 1,
     FolderPair? replacing,

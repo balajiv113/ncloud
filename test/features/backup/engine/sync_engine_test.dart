@@ -26,15 +26,17 @@ void main() {
   var stopAfter = -1;
   var now = DateTime(2025);
 
-  FolderPair pair({int concurrency = 1}) => FolderPair(
-    id: 'p',
-    account: 'a|b',
-    name: 'Camera',
-    folder: const DeviceFolder('t', 'Camera', 'camera'),
-    remote: const ['Backup'],
-    wifiOnly: false,
-    uploadConcurrency: concurrency,
-  );
+  FolderPair pair({int concurrency = 1, bool trustNameSize = false}) =>
+      FolderPair(
+        id: 'p',
+        account: 'a|b',
+        name: 'Camera',
+        folder: const DeviceFolder('t', 'Camera', 'camera'),
+        remote: const ['Backup'],
+        wifiOnly: false,
+        trustNameSize: trustNameSize,
+        uploadConcurrency: concurrency,
+      );
 
   SyncEngine engine() => SyncEngine(
     client: server,
@@ -49,9 +51,12 @@ void main() {
     pause: (duration) async => pauses.add(duration),
   );
 
-  Future<void> run({int concurrency = 1}) async {
+  Future<void> run({int concurrency = 1, bool trustNameSize = false}) async {
     progress.reset();
-    await engine().run(account, pair(concurrency: concurrency));
+    await engine().run(
+      account,
+      pair(concurrency: concurrency, trustNameSize: trustNameSize),
+    );
   }
 
   /// 32 bytes that are different for every i, since identical content is
@@ -264,6 +269,37 @@ void main() {
           isEmpty,
           reason: 'the bytes were sent before the server said it had them',
         );
+      },
+    );
+
+    test(
+      'with the choice on, same name, size and time is the same photo without a read',
+      () async {
+        device.add('a.jpg', bytes(5));
+        server.put(
+          'Backup/Camera/a.jpg',
+          bytes(5),
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
+        await run(trustNameSize: true);
+        expect(server.uploadLog, isEmpty);
+        expect(server.downloads, 0);
+        expect(progress.recognised, 1);
+      },
+    );
+
+    test(
+      'by default a same-name copy is confirmed by reading it, not by its name',
+      () async {
+        device.add('a.jpg', bytes(5));
+        server.put(
+          'Backup/Camera/a.jpg',
+          bytes(5),
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
+        await run();
+        expect(server.uploadLog, isEmpty);
+        expect(server.downloads, greaterThan(0));
       },
     );
 

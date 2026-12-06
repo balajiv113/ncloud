@@ -975,6 +975,34 @@ class _Uploader {
       ...path.sublist(0, path.length - 1),
     ]);
     final twin = folder?.bySha1[fingerprint];
+    // With the user's choice, a same-name file of the same size and capture
+    // time is the same photo: it is confirmed by its metadata, not read.
+    final sameNamed = folder?.byName[path.last];
+    if (pair.trustNameSize &&
+        sameNamed != null &&
+        sameNamed.sha1 == null &&
+        sameNamed.size == size &&
+        sameNamed.modified != null &&
+        DateTime.fromMillisecondsSinceEpoch(
+              item.entry.modified,
+            ).difference(sameNamed.modified!).inSeconds.abs() <=
+            1) {
+      final here = await _client.stat(session, sameNamed.path);
+      if (here != null &&
+          !here.isDirectory &&
+          here.size == size &&
+          here.etag?.isNotEmpty == true) {
+        await _record(
+          item,
+          sameNamed.path.sublist(pair.cloudRoot.length),
+          '${here.etag}|${here.size}',
+          fingerprint,
+          size,
+        );
+        _progress.wasOnServer(size, engine._clock());
+        return true;
+      }
+    }
     // A same-size copy with no stored SHA-1 is downloaded to confirm it, the
     // same-name copy first: it is the likeliest, and sending the bytes again
     // costs more than one download. Only one is read per photo.

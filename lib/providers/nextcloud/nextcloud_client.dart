@@ -2230,7 +2230,7 @@ class NextcloudClient
       headers: {'Depth': '0', 'Content-Type': 'application/xml; charset=utf-8'},
       body: '''
         <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-          <d:prop><d:resourcetype/><d:getcontentlength/><d:getetag/><oc:checksums/></d:prop>
+          <d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/><oc:checksums/></d:prop>
         </d:propfind>
       ''',
     );
@@ -2343,10 +2343,29 @@ class NextcloudClient
                   ?.innerText ??
               '',
         );
-        files.add(RemoteChecksum(entry, _sha1Of(prop), size: length ?? -1));
+        final changed = prop
+            .getElement('getlastmodified', namespaceUri: 'DAV:')
+            ?.innerText;
+        files.add(
+          RemoteChecksum(
+            entry,
+            _sha1Of(prop),
+            size: length ?? -1,
+            modified: changed == null ? null : _httpDate(changed),
+          ),
+        );
       }
     }
     return ChecksumListing(revision: revision, files: files, folders: folders);
+  }
+
+  /// A WebDAV date (RFC 1123), or null when it cannot be read.
+  static DateTime? _httpDate(String text) {
+    try {
+      return HttpDate.parse(text);
+    } on FormatException {
+      return null;
+    }
   }
 
   /// The SHA-1 the server holds for a file, from its `oc:checksums` property.

@@ -35,6 +35,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   bool _daily = false;
   bool _onNewPhotos = false;
   bool _wifiOnly = true;
+  bool _trustNameSize = false;
   bool _busy = false;
   TimeOfDay _time = const TimeOfDay(hour: 14, minute: 0);
 
@@ -48,6 +49,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     _include = TextEditingController(text: pair?.rules.includeText ?? '');
     _exclude = TextEditingController(text: pair?.rules.excludeText ?? '');
     _wifiOnly = pair?.wifiOnly ?? true;
+    _trustNameSize = pair?.trustNameSize ?? false;
     _daily = pair?.schedule != null;
     _onNewPhotos = pair?.schedule?.onNewPhotos ?? false;
     if (pair?.schedule case final schedule?) {
@@ -274,6 +276,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       _source!,
       _destination!,
       wifiOnly: _wifiOnly,
+      trustNameSize: _trustNameSize,
       rules: rules,
       replacing: _pair,
       schedule: schedule,
@@ -455,6 +458,18 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
           onChanged: _busy
               ? null
               : (value) => setState(() => _wifiOnly = value),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Trust matching name, size and date'),
+          subtitle: const Text(
+            'Treats a cloud file with the same name, size and capture time as the '
+            'same photo, without reading it. Off unless you choose it.',
+          ),
+          value: _trustNameSize,
+          onChanged: _busy
+              ? null
+              : (value) => setState(() => _trustNameSize = value),
         ),
         if (_pair case final pair?)
           TextButton(

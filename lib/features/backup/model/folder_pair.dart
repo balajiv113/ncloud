@@ -17,6 +17,7 @@ class FolderPair {
     required this.folder,
     required this.remote,
     this.wifiOnly = true,
+    this.trustNameSize = false,
     this.lastRun,
     this.rules = const SyncRules.all(),
     this.uploadConcurrency = defaultUploadConcurrency,
@@ -50,6 +51,11 @@ class FolderPair {
   final DeviceFolder folder;
   final List<String> remote;
   final bool wifiOnly;
+
+  /// Whether a cloud file with the same name, size and capture time counts as
+  /// the same photo without being read. Off by default: names and sizes can
+  /// repeat for different photos, so this is an explicit choice.
+  final bool trustNameSize;
   DateTime? lastRun;
   final SyncRules rules;
   final int uploadConcurrency;
@@ -84,6 +90,7 @@ class FolderPair {
     'sourceKind': folder.kind.name,
     'remote': remote,
     'wifiOnly': wifiOnly,
+    'trustNameSize': trustNameSize,
     'lastRun': lastRun?.toIso8601String(),
     'rules': rules.toJson(),
     'uploadConcurrency': uploadConcurrency,
@@ -124,5 +131,6 @@ class FolderPair {
             (value['schedule'] as Map).cast<String, dynamic>(),
           ),
     revision: value['revision'] as String? ?? '',
+    trustNameSize: value['trustNameSize'] as bool? ?? false,
   );
 }

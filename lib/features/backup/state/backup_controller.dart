@@ -207,6 +207,7 @@ class BackupController extends ChangeNotifier {
     DeviceFolder folder,
     List<String> remote, {
     bool wifiOnly = true,
+    bool trustNameSize = false,
     SyncRules rules = const SyncRules.all(),
     int uploadConcurrency = FolderPair.defaultUploadConcurrency,
     FolderPair? replacing,
@@ -244,6 +245,7 @@ class BackupController extends ChangeNotifier {
       folder: folder,
       remote: List.of(remote),
       wifiOnly: wifiOnly,
+      trustNameSize: trustNameSize,
       rules: rules,
       uploadConcurrency: uploadConcurrency,
       schedule: schedule,
