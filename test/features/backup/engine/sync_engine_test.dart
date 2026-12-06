@@ -250,6 +250,23 @@ void main() {
       },
     );
 
+    test(
+      'a same-name copy with no stored checksum is not sent again',
+      () async {
+        device.add('a.jpg', bytes(5));
+        server.put('Backup/Camera/a.jpg', bytes(5));
+        final attempts = <String>[];
+        server.beforeUpload = (path, attempt) async =>
+            attempts.add(path.join('/'));
+        await run();
+        expect(
+          attempts,
+          isEmpty,
+          reason: 'the bytes were sent before the server said it had them',
+        );
+      },
+    );
+
     test('different content is kept beside it, never overwritten', () async {
       device.add('a.jpg', bytes(5));
       server.put('Backup/Camera/a.jpg', bytes(9), sha1: sha1Of(bytes(9)));

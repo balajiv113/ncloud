@@ -975,17 +975,21 @@ class _Uploader {
       ...path.sublist(0, path.length - 1),
     ]);
     final twin = folder?.bySha1[fingerprint];
-    // A look-alike is downloaded only for a photo that would otherwise upload,
-    // and only the first one, so a folder of similar photos costs little.
+    // A same-size copy with no stored SHA-1 is downloaded to confirm it, the
+    // same-name copy first: it is the likeliest, and sending the bytes again
+    // costs more than one download. Only one is read per photo.
+    final sameSize =
+        [
+          for (final file in folder?.files ?? const <RemoteChecksum>[])
+            if (file.sha1 == null && file.size == size) file,
+        ]..sort(
+          (a, b) =>
+              (b.path.last == path.last ? 1 : 0) -
+              (a.path.last == path.last ? 1 : 0),
+        );
     final candidates = twin != null
         ? [twin]
-        : [
-            for (final file in folder?.files ?? const <RemoteChecksum>[])
-              if (file.sha1 == null &&
-                  file.size == size &&
-                  file.path.last != path.last)
-                file,
-          ].take(_maxDownloadedTwins);
+        : sameSize.take(_maxDownloadedTwins);
     for (final candidate in candidates) {
       final here = await _client.stat(session, candidate.path);
       if (here == null ||
