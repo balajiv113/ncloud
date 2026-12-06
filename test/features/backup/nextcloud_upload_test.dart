@@ -254,6 +254,51 @@ void main() {
       },
     );
 
+    test(
+      'a piece the server refuses as too large is sent again in smaller pieces',
+      () async {
+        final methods = <String>[];
+        final puts = <int>[];
+        final client = NextcloudClient(
+          chunkBytes: 10,
+          minPieceBytes: 1,
+          transport: MockClient((request) async {
+            final missing = noFile(request);
+            if (missing != null) return missing;
+            methods.add(request.method);
+            switch (request.method) {
+              case 'MKCOL':
+                return http.Response('', 201);
+              case 'PROPFIND':
+                return http.Response(multistatus({}), 207);
+              case 'PUT':
+                if (request.bodyBytes.length > 6) return http.Response('', 413);
+                puts.add(request.bodyBytes.length);
+                return http.Response('', 201);
+              case 'DELETE':
+                return http.Response('', 204);
+            }
+            return http.Response('', 201, headers: {'oc-etag': '"joined"'});
+          }),
+        );
+        addTearDown(client.close);
+        final result = await client.uploadResumable(
+          account,
+          ['big.mp4'],
+          source(List.filled(25, 1)),
+          25,
+          sha1: 'ab',
+        );
+        expect(
+          methods,
+          contains('DELETE'),
+          reason: 'the refused attempt is cleared',
+        );
+        expect(puts, [5, 5, 5, 5, 5]);
+        expect(result.etag, '"joined"');
+      },
+    );
+
     test('carries on after the pieces that are already there', () async {
       final puts = <String>[];
       final client = NextcloudClient(

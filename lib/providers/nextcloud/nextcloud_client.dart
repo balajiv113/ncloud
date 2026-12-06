@@ -67,6 +67,7 @@ class NextcloudClient
     http.Client? transport,
     Future<WebSocket> Function(Uri)? connectPush,
     this.chunkBytes = 32 * 1024 * 1024,
+    this.minPieceBytes = 512 * 1024,
     this.joinCheckEvery = const Duration(seconds: 15),
     this.joinChecks = 40,
   }) : _transport = transport ?? http.Client(),
@@ -77,6 +78,10 @@ class NextcloudClient
   /// The size of each piece of a large upload. It stays under the request size
   /// limits that proxies and CDNs commonly set (often 100 MB).
   final int chunkBytes;
+
+  /// The smallest piece a chunked upload falls back to when the server refuses
+  /// pieces as too large.
+  final int minPieceBytes;
 
   /// After the pieces are sent, the server joins them, which for a large file
   /// can take longer than a proxy waits. If the answer is lost, the new file is
@@ -2095,6 +2100,43 @@ class NextcloudClient
     DateTime? modified,
     void Function(int sent)? onProgress,
   }) async {
+    var piece = chunkBytes;
+    while (true) {
+      try {
+        return await _uploadPieces(
+          account,
+          path,
+          read,
+          size,
+          sha1: sha1,
+          modified: modified,
+          onProgress: onProgress,
+          pieceBytes: piece,
+        );
+      } on CloudException catch (error) {
+        // The server refuses a piece as too large: its limit is below this piece
+        // size. The partial upload is discarded and sent again in smaller pieces.
+        if (error.statusCode != 413 || piece ~/ 2 < minPieceBytes) rethrow;
+        await _request(
+          'DELETE',
+          _uploadFolder(account, path, sha1, size),
+          account: account,
+        );
+        piece ~/= 2;
+      }
+    }
+  }
+
+  Future<UploadResult> _uploadPieces(
+    Account account,
+    List<String> path,
+    Stream<List<int>> Function(int start, int end) read,
+    int size, {
+    required String sha1,
+    DateTime? modified,
+    void Function(int sent)? onProgress,
+    required int pieceBytes,
+  }) async {
     validateName(path.last);
     // Something is already there: a name that is taken, or an earlier try whose
     // join finished after its answer was lost. Either way nothing is sent, and
@@ -2120,10 +2162,10 @@ class NextcloudClient
     );
     _expect(made, {201, 405});
     final have = await _uploadedPieces(account, folder);
-    final pieces = (size + chunkBytes - 1) ~/ chunkBytes;
+    final pieces = (size + pieceBytes - 1) ~/ pieceBytes;
     for (var index = 0; index < pieces; index++) {
-      final start = index * chunkBytes;
-      final end = math.min(size, start + chunkBytes);
+      final start = index * pieceBytes;
+      final end = math.min(size, start + pieceBytes);
       final name = (index + 1).toString().padLeft(5, '0');
       if (have[name] == end - start) {
         onProgress?.call(end);
