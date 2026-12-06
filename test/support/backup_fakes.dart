@@ -44,7 +44,11 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
         for (final entry in files.entries)
           if (entry.key.startsWith(prefix) &&
               !entry.key.substring(prefix.length).contains('/'))
-            RemoteChecksum(entry.key.split('/'), entry.value.sha1),
+            RemoteChecksum(
+              entry.key.split('/'),
+              entry.value.sha1,
+              size: entry.value.size,
+            ),
       ],
       folders: const [],
     );

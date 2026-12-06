@@ -203,6 +203,53 @@ void main() {
       expect(progress.recognised, 1);
     });
 
+    test(
+      'an identical cloud copy with no stored checksum is not uploaded again',
+      () async {
+        device.add('a.jpg', bytes(5));
+        server.put('Backup/Camera/a.jpg', bytes(5));
+        await run();
+        expect(
+          server.uploadLog,
+          isEmpty,
+          reason: 'web-uploaded copy was re-sent',
+        );
+        expect(
+          server.files.keys.where((n) => n.contains('ncloud device')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'an identical copy with a different name in the folder is not uploaded again',
+      () async {
+        device.add('IMG_1.jpg', bytes(5));
+        server.put(
+          'Backup/Camera/seed-1.jpg',
+          bytes(5),
+          sha1: sha1Of(bytes(5)),
+        );
+        await run();
+        expect(
+          server.uploadLog,
+          isEmpty,
+          reason: 'same photo under another name was re-sent',
+        );
+      },
+    );
+
+    test(
+      'an identical copy with a different name and no stored checksum is confirmed by download',
+      () async {
+        device.add('IMG_1.jpg', bytes(5));
+        server.put('Backup/Camera/seed-1.jpg', bytes(5));
+        await run();
+        expect(server.uploadLog, isEmpty, reason: 'unhashed twin was re-sent');
+        expect(progress.recognised, 1);
+      },
+    );
+
     test('different content is kept beside it, never overwritten', () async {
       device.add('a.jpg', bytes(5));
       server.put('Backup/Camera/a.jpg', bytes(9), sha1: sha1Of(bytes(9)));
@@ -530,9 +577,10 @@ void main() {
       await run();
       expect(server.moves, 0);
       expect(server.files['Backup/Camera/b.jpg']!.bytes, bytes(88));
+      // The same photo is already in the folder as a.jpg, so it is not copied.
       expect(
         server.files.keys.where((n) => n.contains('ncloud device')),
-        hasLength(1),
+        isEmpty,
       );
       expect(server.files['Backup/Camera/a.jpg']!.bytes, bytes(5));
     });
@@ -552,7 +600,7 @@ void main() {
     );
 
     test(
-      'a backup made before fingerprints existed cannot tell a move',
+      'a backup made before fingerprints existed confirms a move by download',
       () async {
         await journal.confirm(
           'p',
@@ -565,7 +613,8 @@ void main() {
         device.add('b.jpg', bytes(5));
         await run();
         expect(server.moves, 0);
-        expect(server.uploads, 1);
+        // The same bytes are confirmed by download, so nothing is sent again.
+        expect(server.uploads, 0);
       },
     );
   });
@@ -988,7 +1037,8 @@ void main() {
       expect(server.uploads, 5);
       expect(progress.conflicts, 0);
       expect(progress.recognised, 5);
-      expect(server.downloads, 5);
+      // Each photo may read one same-size look-alike, then its own copy.
+      expect(server.downloads, lessThanOrEqualTo(10));
     });
 
     test('does not read files back when the server has the checksum', () async {

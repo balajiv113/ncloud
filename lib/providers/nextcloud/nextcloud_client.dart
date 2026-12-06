@@ -2266,7 +2266,7 @@ class NextcloudClient
       headers: {'Depth': '1', 'Content-Type': 'application/xml; charset=utf-8'},
       body: '''
         <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-          <d:prop><d:resourcetype/><d:getetag/><oc:checksums/></d:prop>
+          <d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><oc:checksums/></d:prop>
         </d:propfind>
       ''',
     );
@@ -2337,7 +2337,13 @@ class NextcloudClient
       if (isFolder) {
         folders.add(entry);
       } else {
-        files.add(RemoteChecksum(entry, _sha1Of(prop)));
+        final length = int.tryParse(
+          prop
+                  .getElement('getcontentlength', namespaceUri: 'DAV:')
+                  ?.innerText ??
+              '',
+        );
+        files.add(RemoteChecksum(entry, _sha1Of(prop), size: length ?? -1));
       }
     }
     return ChecksumListing(revision: revision, files: files, folders: folders);

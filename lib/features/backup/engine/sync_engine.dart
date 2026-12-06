@@ -699,29 +699,41 @@ class _Uploader {
         // The same photo may already sit at the target path, from an earlier
         // backup or a copy made elsewhere. Confirm it by content, before any
         // bytes are sent.
-        final listed = await _listingOf([
+        final folder = await _listingOf([
           ...pair.cloudRoot,
           ...path.sublist(0, path.length - 1),
         ]);
-        if (listed?[path.last]?.sha1 == fingerprint) {
-          final here = await _client.stat(session, [
-            ...pair.cloudRoot,
-            ...path,
-          ]);
-          if (here != null &&
-              !here.isDirectory &&
-              here.size == size &&
-              here.etag?.isNotEmpty == true) {
-            await _record(
-              item,
-              path,
-              '${here.etag}|${here.size}',
-              fingerprint,
-              size,
-            );
-            _progress.wasOnServer(size, engine._clock());
-            return;
+        final twin = folder?.bySha1[fingerprint];
+        // A copy with no stored SHA-1 is confirmed by download, so only the
+        // few same-size files in the folder are read, and only for a photo that
+        // would otherwise be uploaded.
+        final candidates = twin != null
+            ? [twin]
+            : [
+                for (final file in folder?.files ?? const <RemoteChecksum>[])
+                  if (file.sha1 == null &&
+                      file.size == size &&
+                      file.path.last != path.last)
+                    file,
+              ].take(_maxDownloadedTwins);
+        for (final candidate in candidates) {
+          final here = await _client.stat(session, candidate.path);
+          if (here == null ||
+              here.isDirectory ||
+              here.size != size ||
+              here.etag?.isNotEmpty != true) {
+            continue;
           }
+          if (!await _holds(here, candidate.path, fingerprint)) continue;
+          await _record(
+            item,
+            candidate.path.sublist(pair.cloudRoot.length),
+            '${here.etag}|${here.size}',
+            fingerprint,
+            size,
+          );
+          _progress.wasOnServer(size, engine._clock());
+          return;
         }
         var target = path;
         for (var renamed = 0; ; renamed++) {
@@ -980,9 +992,9 @@ class _Uploader {
   /// The files of one cloud folder with their stored SHA-1s, listed once per
   /// run. Null when the provider cannot list checksums, so the upload checks
   /// its target as it always has.
-  final Map<String, Map<String, RemoteChecksum>> _listings = {};
+  final Map<String, _Listing?> _listings = {};
 
-  Future<Map<String, RemoteChecksum>?> _listingOf(List<String> folder) async {
+  Future<_Listing?> _listingOf(List<String> folder) async {
     final key = folder.join('/');
     if (_listings.containsKey(key)) return _listings[key];
     final CloudChecksums? checks = switch (_client) {
@@ -992,11 +1004,9 @@ class _Uploader {
     if (checks == null) return null;
     try {
       final listing = await checks.checksumListing(session, folder);
-      return _listings[key] = {
-        for (final file in listing.files) file.path.last: file,
-      };
+      return _listings[key] = _Listing(listing.files);
     } on CloudException {
-      return _listings[key] = const {};
+      return _listings[key] = _Listing(const []);
     }
   }
 
@@ -1151,3 +1161,22 @@ class _Meter {
     });
   }
 }
+
+/// A cloud folder's files, indexed by name and by stored SHA-1. A file with no
+/// stored SHA-1 is found by name only.
+class _Listing {
+  _Listing(this.files)
+    : byName = {for (final file in files) file.path.last: file},
+      bySha1 = {
+        for (final file in files)
+          if (file.sha1 != null) file.sha1!: file,
+      };
+
+  final List<RemoteChecksum> files;
+  final Map<String, RemoteChecksum> byName;
+  final Map<String, RemoteChecksum> bySha1;
+}
+
+/// How many same-size cloud files without a stored SHA-1 are downloaded to
+/// confirm one photo. One keeps the cost of a folder of look-alike photos low.
+const _maxDownloadedTwins = 1;
