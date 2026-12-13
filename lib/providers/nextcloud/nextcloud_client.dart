@@ -2308,7 +2308,7 @@ class NextcloudClient
       headers: {'Depth': '1', 'Content-Type': 'application/xml; charset=utf-8'},
       body: '''
         <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
-          <d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><oc:checksums/></d:prop>
+          <d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><d:getlastmodified/><oc:checksums/></d:prop>
         </d:propfind>
       ''',
     );
@@ -2392,6 +2392,10 @@ class NextcloudClient
           RemoteChecksum(
             entry,
             _sha1Of(prop),
+            etag: prop
+                .getElement('getetag', namespaceUri: 'DAV:')
+                ?.innerText
+                .trim(),
             size: length ?? -1,
             modified: changed == null ? null : _httpDate(changed),
           ),
@@ -2404,7 +2408,9 @@ class NextcloudClient
   /// A WebDAV date (RFC 1123), or null when it cannot be read.
   static DateTime? _httpDate(String text) {
     try {
-      return HttpDate.parse(text);
+      return HttpDate.parse(text.trim());
+    } on HttpException {
+      return null;
     } on FormatException {
       return null;
     }

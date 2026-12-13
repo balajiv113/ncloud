@@ -484,8 +484,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Trust matching name, size and date'),
               subtitle: const Text(
-                'Treats a cloud file with the same name, size and capture time as the '
-                'same photo, without reading it. Off unless you choose it.',
+                'Skip content checks when the filename, size and modification time match in the same folder. Different files can share these details. Off by default.',
               ),
               value: _trustNameSize,
               onChanged: _busy

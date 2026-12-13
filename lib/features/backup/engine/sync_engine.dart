@@ -298,7 +298,11 @@ class SyncEngine {
           : const <String, StoredFailure>{};
       for (final item in chunk) {
         final version = item.entry.version;
-        if (receipts[item.key]?.version == version) {
+        final receipt = receipts[item.key];
+        if (receipt != null &&
+            receipt.version == version &&
+            (pair.trustNameSize ||
+                !receipt.targetVersion.startsWith('metadata:'))) {
           backedUp.add(item);
           continue;
         }
@@ -486,6 +490,14 @@ class _Uploader {
 
   /// Checksums use the device's cores.
   late final Gate _checks = Gate(AdaptiveLimit.deviceMax.clamp(2, 4));
+
+  // Verification that needs full file downloads has its own network budget.
+  // Start conservatively, then grow only when throughput improves.
+  late final _reads = AdaptiveLimit(
+    start: limit.max.clamp(1, 4),
+    max: limit.max,
+    clock: engine._clock,
+  );
 
   /// Small and large files compete for different things, so each kind has its
   /// own copy places, room for held copies and upload places, and a large file
@@ -987,10 +999,27 @@ class _Uploader {
     return true;
   }
 
-  /// Whether the server file is exactly [fingerprint]. A file uploaded by an
-  /// older version carries no checksum, so its content is read back and
-  /// compared; that is slower, but it is the only way to be sure it is the same
-  /// file and not a different one with the same name and size.
+  /// A listing can settle an opted-in metadata match without opening either
+  /// original. Never let such a receipt authorize a move, replacement, phone
+  /// cleanup or deduplication by fingerprint. Strict mode rechecks it.
+  Future<bool> _trustListed(_Item item, RemoteChecksum? file, int size) async {
+    if (!pair.trustNameSize ||
+        item.previous != null ||
+        file == null ||
+        size < 0 ||
+        file.size != size ||
+        file.modified == null ||
+        file.etag?.isNotEmpty != true ||
+        (item.entry.modified - file.modified!.millisecondsSinceEpoch).abs() >
+            1000) {
+      return false;
+    }
+    await _record(item, item.path, 'metadata:${file.etag}|$size', null, size);
+    _finishRow(item);
+    _progress.wasOnServer(size, engine._clock());
+    return true;
+  }
+
   /// Whether the cloud already holds this content in the file's folder: by a
   /// stored SHA-1, or by downloading one same-size look-alike with no stored
   /// SHA-1. A match is recorded, so nothing is sent for it.
@@ -1001,34 +1030,13 @@ class _Uploader {
       ...path.sublist(0, path.length - 1),
     ]);
     final twin = folder?.bySha1[fingerprint];
-    // With the user's choice, a same-name file of the same size and capture
-    // time is the same photo: it is confirmed by its metadata, not read.
     final sameNamed = folder?.byName[path.last];
-    if (pair.trustNameSize &&
-        sameNamed != null &&
-        sameNamed.sha1 == null &&
-        sameNamed.size == size &&
-        sameNamed.modified != null &&
-        DateTime.fromMillisecondsSinceEpoch(
-              item.entry.modified,
-            ).difference(sameNamed.modified!).inSeconds.abs() <=
-            1) {
-      final here = await _client.stat(session, sameNamed.path);
-      if (here != null &&
-          !here.isDirectory &&
-          here.size == size &&
-          here.etag?.isNotEmpty == true) {
-        await _record(
-          item,
-          sameNamed.path.sublist(pair.cloudRoot.length),
-          '${here.etag}|${here.size}',
-          fingerprint,
-          size,
-        );
-        _finishRow(item);
-        _progress.wasOnServer(size, engine._clock());
-        return true;
-      }
+    // PhotoKit may only reveal the local size after export. At that point
+    // prefer an available checksum over any metadata shortcut.
+    if (twin == null &&
+        sameNamed?.sha1 == null &&
+        await _trustListed(item, sameNamed, size)) {
+      return true;
     }
     // Verify at most one copy without a checksum, preferring the same name.
     final candidate =
@@ -1037,7 +1045,14 @@ class _Uploader {
             ? sameNamed
             : folder?.unhashedBySize[size]);
     if (candidate != null) {
-      final here = await _client.stat(session, candidate.path);
+      final here = candidate.etag?.isNotEmpty == true && candidate.size >= 0
+          ? RemoteStat(
+              isDirectory: false,
+              size: candidate.size,
+              etag: candidate.etag,
+              sha1: candidate.sha1,
+            )
+          : await _client.stat(session, candidate.path);
       if (here == null ||
           here.isDirectory ||
           here.size != size ||
@@ -1067,9 +1082,8 @@ class _Uploader {
     final settled = <_Item>{};
     var kept = 0;
     var bytes = 0;
-    // Bound remote reads separately from uploads: when checksums are absent
-    // each check may stream an entire original from the server.
-    await runConcurrently(items, limit.max.clamp(1, 4), (item) async {
+    // Cheap listing comparisons need not wait for the network or a hash slot.
+    await runConcurrently(items, limit.max, (item) async {
       await engine._requireNetwork(pair);
       try {
         if (await _settleOne(item)) settled.add(item);
@@ -1106,18 +1120,28 @@ class _Uploader {
       ...pair.cloudRoot,
       ...item.path.sublist(0, item.path.length - 1),
     ]);
-    if (folder == null ||
-        (expected < 0
-            ? !folder.byName.containsKey(item.path.last)
-            : !folder.sizes.contains(expected))) {
+    if (folder == null) return false;
+    final sameNamed = folder.byName[item.path.last];
+    if (await _trustListed(item, sameNamed, expected)) return true;
+    if (expected < 0 ? sameNamed == null : !folder.sizes.contains(expected)) {
       return false;
     }
-    final active = item.active ??= _progress.start(item.entry.name, expected);
     // PhotoKit may not provide a local size. A matching server name still
     // lets us keep large videos out of the small-file copy slots.
-    final lane = _laneFor(
-      expected < 0 ? folder.byName[item.path.last]!.size : expected,
-    );
+    final estimate = expected < 0
+        ? sameNamed!.size.clamp(0, engine.bigFile + 1)
+        : expected;
+    final lane = _laneFor(estimate);
+    await lane.held.acquire(estimate);
+    try {
+      return await _compareContent(item, lane, expected);
+    } finally {
+      lane.held.release(estimate);
+    }
+  }
+
+  Future<bool> _compareContent(_Item item, _Lane lane, int expected) async {
+    final active = item.active ??= _progress.start(item.entry.name, expected);
     await lane.copies.acquire();
     final File copy;
     try {
@@ -1201,16 +1225,29 @@ class _Uploader {
     String fingerprint,
   ) async {
     if (existing.sha1 != null) return existing.sha1 == fingerprint;
-    final download = await _client.download(
-      session,
-      CloudFile(path: path, name: path.last, isDirectory: false),
-    );
-    // A server can send headers and then stop sending the file. Don't leave
-    // the entire existing-folder scan waiting indefinitely for the next byte.
-    return await fingerprintOfStream(
-          download.stream.timeout(const Duration(seconds: 45)),
-        ) ==
-        fingerprint;
+    await _reads.acquire();
+    try {
+      engine.check(pair);
+      final etag = existing.etag;
+      final download = await _client.download(
+        session,
+        CloudFile(path: path, name: path.last, isDirectory: false),
+        expectedRevision:
+            etag != null && etag.isNotEmpty && !etag.startsWith('W/')
+            ? etag
+            : null,
+      );
+      final actual = await fingerprintOfStream(
+        download.stream.timeout(const Duration(seconds: 45)),
+      );
+      _reads.sent(existing.size);
+      return actual == fingerprint;
+    } on Object catch (error) {
+      if (classifyFailure(error) == FailureKind.transient) _reads.struggled();
+      rethrow;
+    } finally {
+      _reads.release();
+    }
   }
 
   List<String> _conflict(List<String> path) {
@@ -1256,7 +1293,7 @@ class _Uploader {
     _Item item,
     List<String> target,
     String version,
-    String fingerprint,
+    String? fingerprint,
     int size,
   ) async {
     _pending.add(

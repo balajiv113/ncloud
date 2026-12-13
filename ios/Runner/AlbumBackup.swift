@@ -26,6 +26,7 @@ struct BackupResource {
   let type: Int
   let filename: String
   let uti: String
+  var size: Int64 = -1
   var identity: String { "\(type):\(filename.utf8.count):\(filename):\(uti)" }
 }
 
@@ -107,9 +108,15 @@ final class PhotoKitAlbumSource: AlbumPhotoSource {
   }
 
   private func snapshot(_ asset: PHAsset) -> BackupAsset {
-    let resources = PHAssetResource.assetResources(for: asset).map {
-      BackupResource(type: $0.type.rawValue, filename: $0.originalFilename,
-                     uti: $0.uniformTypeIdentifier)
+    let resources = PHAssetResource.assetResources(for: asset).map { resource in
+      var value = BackupResource(type: resource.type.rawValue, filename: resource.originalFilename,
+                                 uti: resource.uniformTypeIdentifier)
+      #if compiler(>=6.4)
+      if #available(iOS 27, *), let size = resource.dataSize {
+        value.size = Int64(size)
+      }
+      #endif
+      return value
     }
     return BackupAsset(identifier: asset.localIdentifier,
                        modified: asset.modificationDate ?? asset.creationDate ??
@@ -317,7 +324,7 @@ final class AlbumBackupService {
     snapshotLock.unlock()
     return pairs.map { asset, resource in
       ["name": Self.filename(asset, resource), "id": asset.identifier,
-       "directory": false, "size": Int64(-1),
+       "directory": false, "size": resource.size,
        "modified": max(Int64(1), Int64(asset.modified.timeIntervalSince1970 * 1000)),
        "contentType": UTType(resource.uti)?.preferredMIMEType ?? "application/octet-stream",
        "revision": Self.revision(asset, resource)]
