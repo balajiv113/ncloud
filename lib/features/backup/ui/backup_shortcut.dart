@@ -40,6 +40,10 @@ class BackupShortcut extends StatelessWidget {
         final empty = sync.pairs.isEmpty;
         final offer = controller.offerBackup && empty && !problem;
         final (icon, title) = switch (progress) {
+          BackupNumbers(cloudChecked: final checked?) => (
+            Icons.cloud_sync_outlined,
+            'Checking cloud copies · ${formatCount(checked)} of ${formatCount(progress.toUpload)}',
+          ),
           final p? => (
             Icons.cloud_upload_outlined,
             ['Backing up', ?p.percent].join(' · '),
@@ -89,7 +93,8 @@ class BackupShortcut extends StatelessWidget {
                       ? const Text(
                           'Save photos and videos to Nextcloud. Originals stay on your phone.',
                         )
-                      : progress?.progressLine == null
+                      : progress?.cloudChecked != null ||
+                            progress?.progressLine == null
                       ? null
                       : Text('${progress!.progressLine} files'),
                   trailing: offer
@@ -103,7 +108,7 @@ class BackupShortcut extends StatelessWidget {
                 ),
                 if (progress != null)
                   LinearProgressIndicator(
-                    value: progress.fraction,
+                    value: progress.stageFraction,
                     semanticsLabel: 'Backup progress',
                   ),
               ],

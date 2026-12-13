@@ -167,6 +167,27 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
                         main.post { result.error(code, "The photo library operation failed.", null) }
                     }
                 }
+                "backupNotification" -> {
+                    // Only update a live foreground notification. Never repost a stopped service.
+                    try {
+                        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        val id = call.argument<Number>("id")!!.toInt()
+                        val active = manager.activeNotifications.firstOrNull { it.id == id && it.tag == null }
+                        if (active != null && Build.VERSION.SDK_INT >= 24) {
+                            val total = call.argument<Int>("total")!!
+                            val updated = android.app.Notification.Builder.recoverBuilder(context, active.notification)
+                                .setContentTitle(call.argument<String>("title"))
+                                .setContentText(call.argument<String>("detail"))
+                                .setProgress(total, call.argument<Int>("done")!!, total == 0)
+                                .setOnlyAlertOnce(true)
+                                .build()
+                            manager.notify(id, updated)
+                        }
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("background_permission", "Could not update backup progress.", null)
+                    }
+                }
                 "workerNotification" -> {
                     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     val permitted = Build.VERSION.SDK_INT < 33 ||

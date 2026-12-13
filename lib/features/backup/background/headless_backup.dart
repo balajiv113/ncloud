@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/cloud/cloud_backend.dart';
 import '../platform/folder_access.dart';
+import '../platform/backup_notifications.dart';
 import '../state/sync_journal.dart';
 import '../engine/sync_runner.dart';
 import '../../../models.dart';
@@ -24,6 +25,7 @@ class ScheduledBackupRunner implements HeadlessBackupRunner {
     DateTime Function()? clock,
     this.budget = const Duration(minutes: 8),
     this.prepareExecution,
+    this.notificationId,
   }) : access = access ?? NativeFolderAccess(),
        clock = clock ?? DateTime.now;
 
@@ -36,6 +38,7 @@ class ScheduledBackupRunner implements HeadlessBackupRunner {
   final DateTime Function() clock;
   final Duration budget;
   final Future<void> Function()? prepareExecution;
+  final int? notificationId;
   SyncRunner? _runner;
   String? _pairId;
   bool _stopped = false;
@@ -121,6 +124,9 @@ class ScheduledBackupRunner implements HeadlessBackupRunner {
         accountKey: () => owner,
         onChanged: () {},
         headless: true,
+        notifications: access is NativeFolderAccess
+            ? BackupNotifications(androidId: notificationId ?? 9145)
+            : null,
         prepareExecution: prepareExecution,
       );
       // The timer only requests cancellation. The run retains its lock until
@@ -142,7 +148,7 @@ class ScheduledBackupRunner implements HeadlessBackupRunner {
             } else {
               await journal.writeState(pairId, {
                 'phase': runner.progress.phase,
-                'transferred': runner.progress.transferred,
+                ...runner.progress.toJson(),
                 'heartbeat': clock().toUtc().toIso8601String(),
               });
             }

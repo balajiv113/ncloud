@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../app/app_controller.dart';
 import '../../../core/cloud/cloud_backend.dart';
 import '../state/backup_controller.dart';
+import '../platform/backup_notifications.dart';
 import '../../../core/ui/messages.dart' show showError;
 import '../engine/sync_errors.dart' show sourceNeedsReselect;
 import 'backup_setup_screen.dart';
@@ -105,8 +106,17 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     final neverRun = pair.lastRun == null && state?['status'] == null;
     return neverRun
         ? _preview(pair, start: true)
-        : _perform(() => sync.run(pair));
+        : _start(() => sync.run(pair));
   }
+
+  // Request permission from a user action, never from a scheduled worker.
+  Future<void> _start(Future<void> Function() run) => _perform(() async {
+    if (Platform.isIOS) await BackupNotifications().request();
+    if (Platform.isAndroid) {
+      await sync.backgroundService.permission(request: true);
+    }
+    if (mounted) await run();
+  });
 
   /// Shows what a backup would do. With [start], saying yes runs it.
   Future<void> _preview(FolderPair pair, {required bool start}) async {
@@ -117,7 +127,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
       builder: (_) =>
           BackupPreviewSheet(sync: sync, pair: pair, canStart: start),
     );
-    if (go == true) await _perform(() => sync.run(pair));
+    if (go == true && mounted) await _start(() => sync.run(pair));
   }
 
   /// Clears one album from the phone once its files are confirmed on the
@@ -153,7 +163,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ],
       ),
     );
-    if (confirmed == true) await _perform(() => sync.backUpAgain(pair));
+    if (confirmed == true && mounted) {
+      await _start(() => sync.backUpAgain(pair));
+    }
   }
 
   /// Removes a backup rule. Files already on the server stay where they are.
@@ -231,7 +243,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             FilledButton(
               onPressed: _loading
                   ? null
-                  : () => _perform(sync.busy ? sync.pauseAll : sync.runAll),
+                  : () => sync.busy
+                        ? _perform(sync.pauseAll)
+                        : _start(sync.runAll),
               child: Text(sync.busy ? 'Pause all' : 'Back up all'),
             ),
             const SizedBox(height: 12),
@@ -289,12 +303,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ? BackupNumbers.fromProgress(sync.progress)
         : BackupNumbers.fromState(state);
     final schedule = pair.schedule;
-    final checking = sync.activeId == pair.id
-        ? sync.phase == 'Checking cloud copies'
-        : state?['phase'] == 'Checking cloud copies';
-    final checked = sync.activeId == pair.id
-        ? sync.progress.cloudChecked
-        : (state?['cloudChecked'] as int? ?? 0);
+    final checking = numbers.cloudChecked != null;
     final scheduleLabel = schedule == null
         ? 'Manual'
         : 'Daily, ${TimeOfDay(hour: schedule.hour, minute: schedule.minute).format(context)}';
@@ -360,7 +369,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 Expanded(
                   child: Text(
                     '$scheduleLabel · ${active && checking
-                        ? 'Checking cloud copies · ${formatCount(checked)} of ${formatCount(numbers.toUpload)}'
+                        ? 'Checking cloud copies · ${numbers.progressLine}'
                         : active
                         ? 'Backing up'
                         : pairStatus(sync, pair)}'
@@ -388,7 +397,21 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 ),
               ],
             ),
-            if (active) ..._progress(numbers),
+            if (sync.activeId == pair.id && sync.progress.notificationsOff)
+              const Text(
+                'Notifications are off. Keep nCloud open or enable notifications in system settings.',
+              ),
+            if (active && checking) ...[
+              LinearProgressIndicator(
+                semanticsLabel: 'Cloud comparison',
+                value: numbers.stageFraction,
+              ),
+              if (numbers.checking > 0)
+                Text(
+                  'Verifying ${numbers.checking} ${numbers.checking == 1 ? 'file' : 'files'}',
+                ),
+            ] else if (active)
+              ..._progress(numbers),
             if (!active) ..._summary(pair, numbers),
             if (state?['error'] case final String message)
               Padding(

@@ -1,6 +1,10 @@
 package app.ncloud.ncloud
 
 import android.Manifest
+import android.app.Notification
+import app.ncloud.folders.FolderAccessPlugin
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -52,6 +56,25 @@ class SyncUploadServiceTest {
                 } == true }
             }
 
+            scenario.onActivity {
+                val plugin = retained!!.plugins.get(FolderAccessPlugin::class.java) as FolderAccessPlugin
+                plugin.onMethodCall(MethodCall("backupNotification", mapOf(
+                    "id" to 9145, "title" to "Checking cloud copies", "detail" to "7 of 18 files",
+                    "done" to 7, "total" to 18
+                )), object : MethodChannel.Result {
+                    override fun success(result: Any?) {}
+                    override fun error(code: String, message: String?, details: Any?) = fail(message)
+                    override fun notImplemented() = fail("Missing notification handler")
+                })
+            }
+            awaitState("Checking progress did not preserve the Pause action") {
+                manager.activeNotifications.any { entry ->
+                    val extras = entry.notification.extras
+                    entry.id == 9145 && extras.getString(Notification.EXTRA_TITLE) == "Checking cloud copies" &&
+                        extras.getInt(Notification.EXTRA_PROGRESS) == 7 && extras.getInt(Notification.EXTRA_PROGRESS_MAX) == 18 &&
+                        entry.notification.actions?.any { it.title.toString() == "Pause" } == true
+                }
+            }
             scenario.close()
             assertFalse(SyncUploadService.hostAttached)
             assertSame(retained, SyncUploadService.engine)

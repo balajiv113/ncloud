@@ -69,8 +69,9 @@ class SyncUploadService : Service() {
             }
             val notification = builder
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setContentTitle("ncloud folder sync")
-                .setContentText("Transfers continue in the background. Pause to stop after current files.")
+                .setContentTitle("Preparing backup")
+                .setContentText("Reading files and checking for existing copies")
+                .setProgress(0, 0, true)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

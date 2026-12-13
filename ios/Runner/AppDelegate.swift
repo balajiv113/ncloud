@@ -3,6 +3,7 @@ import Flutter
 import UIKit
 import UniformTypeIdentifiers
 import Network
+import UserNotifications
 import workmanager_apple
 
 @main
@@ -33,7 +34,19 @@ import workmanager_apple
     }
     folders = FolderSyncBridge.install(with: registrar)
     GeneratedPluginRegistrant.register(with: flutterEngine)
+    UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func userNotificationCenter(_ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if notification.request.identifier == "ncloud.backup.progress" {
+      if #available(iOS 14.0, *) { completionHandler([.list]) }
+      else { completionHandler([.alert]) }
+    } else {
+      super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: completionHandler)
+    }
   }
 
   final class FolderSyncBridge: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
@@ -98,6 +111,21 @@ import workmanager_apple
       // The whole photo library as one list, answered the way Android answers it,
       // so the app shows the phone's photos the same on both.
       switch call.method {
+      case "backupNotificationPermission":
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in
+          DispatchQueue.main.async { result(nil) }
+        }
+        return
+      case "backupNotification":
+        let content = UNMutableNotificationContent()
+        content.title = arguments["title"] as? String ?? "nCloud backup"
+        content.body = arguments["detail"] as? String ?? ""
+        if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
+        let alert = UNNotificationRequest(identifier: "ncloud.backup.progress", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(alert) { _ in
+          DispatchQueue.main.async { result(nil) }
+        }
+        return
       case "mediaAccess":
         photoWatcher.start()
         result(["status": PhonePhotoList.status()])

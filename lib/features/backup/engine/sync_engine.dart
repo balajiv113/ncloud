@@ -65,7 +65,7 @@ class _Item {
 
   /// Whether the cloud was checked for this file before its upload, so the
   /// upload does not check it again.
-  bool checkedInCloud = false;
+  String? checkedFingerprint;
 
   /// What the file holds while it is tried, and kept across retries: its row on
   /// the card, the temporary copy and its fingerprint, and the copy space
@@ -210,7 +210,6 @@ class SyncEngine {
     _status('Preparing the destination');
     await _ensureCloudRoot(session, pair);
     if (todo.isNotEmpty) {
-      _status('Uploading');
       await _upload(session, pair, todo);
     }
     check(pair);
@@ -412,7 +411,6 @@ class SyncEngine {
     FolderPair pair,
     List<_Item> todo,
   ) async {
-    progress.begin(_clock());
     _limit = AdaptiveLimit(
       start: pair.uploadConcurrency,
       max: maxUploads ?? pair.uploadConcurrency,
@@ -424,7 +422,9 @@ class SyncEngine {
       _status('Checking cloud copies');
       final settled = await worker.settleExisting(todo);
       todo.removeWhere(settled.contains);
+      if (todo.isEmpty) return;
       // Recognised and moved files already count towards the original totals.
+      progress.begin(_clock());
       _status('Uploading');
       // More workers than uploads at once: while some files upload, others are
       // being copied off the phone and checked, so the connection is never
@@ -452,6 +452,27 @@ class _Uploader {
 
   /// Content being sent right now, by fingerprint.
   final Map<String, Future<void>> _sending = {};
+
+  /// Cloud comparison and upload share one owner for each fingerprint. Two
+  /// identical files must not both try to move the same remote copy.
+  Future<T> _withFingerprint<T>(String key, Future<T> Function() work) async {
+    for (
+      var running = _sending[key];
+      running != null;
+      running = _sending[key]
+    ) {
+      await running;
+      engine.check(pair);
+    }
+    final done = Completer<void>();
+    _sending[key] = done.future;
+    try {
+      return await work();
+    } finally {
+      _sending.remove(key);
+      done.complete();
+    }
+  }
 
   final List<Receipt> _pending = [];
   DateTime _flushed = DateTime.fromMillisecondsSinceEpoch(0);
@@ -572,7 +593,13 @@ class _Uploader {
           limit.struggled();
           final wait = retryDelay(attempt);
           if (wait != null) {
-            await _wait(wait);
+            _progress.retrying++;
+            engine._tick();
+            try {
+              await _wait(wait);
+            } finally {
+              _progress.retrying--;
+            }
             continue;
           }
         }
@@ -700,18 +727,11 @@ class _Uploader {
       // Files with the same content are sent one at a time: while one is on its
       // way, the others wait and then reuse it, so identical photos are stored
       // once however many are in flight.
-      for (var running = _sending[fingerprint]; running != null;) {
-        await running;
-        engine.check(pair);
-        running = _sending[fingerprint];
-      }
-      final done = Completer<void>();
-      _sending[fingerprint] = done.future;
-      try {
+      await _withFingerprint<void>(fingerprint, () async {
         // The same content may already be on the server under another path: a
         // photo that moved on the device, or a copy of one. Recognise it.
         if (await _reuseKnown(item, fingerprint, size)) return;
-        if (!item.checkedInCloud &&
+        if (item.checkedFingerprint != fingerprint &&
             await _alreadyInCloud(item, fingerprint, size)) {
           return;
         }
@@ -798,10 +818,7 @@ class _Uploader {
             target = _conflict(target);
           }
         }
-      } finally {
-        _sending.remove(fingerprint);
-        done.complete();
-      }
+      });
     } finally {
       if (item.active != null) active.waitForRetry();
     }
@@ -889,6 +906,8 @@ class _Uploader {
   /// happens when the server still holds exactly what was uploaded and the new
   /// place is free; otherwise this returns false and the file is uploaded.
   Future<bool> _reuseKnown(_Item item, String fingerprint, int size) async {
+    // Flushing removes the batch from _pending before SQLite can see it.
+    await _writing;
     final known = [
       // Receipts still waiting to be saved count: two identical files in one
       // run must not both be uploaded.
@@ -1048,22 +1067,28 @@ class _Uploader {
     final settled = <_Item>{};
     var kept = 0;
     var bytes = 0;
-    for (final item in items) {
-      engine.check(pair);
+    // Bound remote reads separately from uploads: when checksums are absent
+    // each check may stream an entire original from the server.
+    await runConcurrently(items, limit.max.clamp(1, 4), (item) async {
+      await engine._requireNetwork(pair);
       try {
         if (await _settleOne(item)) settled.add(item);
       } on SyncStopped {
         rethrow;
-      } on Object {
+      } on Object catch (error) {
+        if (classifyFailure(error) == FailureKind.fatal) rethrow;
         // The upload reports a file it cannot read, as it always has.
         await _release(item);
       }
-      if (item.staged != null) {
+      if (settled.contains(item)) {
+        await _release(item);
+      } else if (item.staged != null) {
         final size = item.entry.size;
-        if (kept >= limit.max + engine.prefetch ||
+        if (size < 0 ||
+            size > engine.bigFile ||
+            kept >= limit.max + engine.prefetch ||
             bytes + size > engine.stagedBudget) {
           await _release(item);
-          item.checkedInCloud = false;
         } else {
           kept++;
           bytes += size;
@@ -1071,41 +1096,68 @@ class _Uploader {
       }
       _progress.cloudChecked++;
       engine._tick();
-    }
+    });
     return settled;
   }
 
   Future<bool> _settleOne(_Item item) async {
-    final size = item.entry.size;
+    final expected = item.entry.size;
     final folder = await _listingOf([
       ...pair.cloudRoot,
       ...item.path.sublist(0, item.path.length - 1),
     ]);
-    if (folder == null || !folder.sizes.contains(size)) {
+    if (folder == null ||
+        (expected < 0
+            ? !folder.byName.containsKey(item.path.last)
+            : !folder.sizes.contains(expected))) {
       return false;
     }
-    final active = item.active ??= _progress.start(item.entry.name, size);
-    final File copy =
-        item.staged ??
-        await _stage<File>(
-          active,
-          ActiveFile.copy,
-          () => _copyOut(item.path, item.entry, active),
-        );
-    item.staged = copy;
-    final fingerprint = item.fingerprint ??= await _stage<String>(
+    final active = item.active ??= _progress.start(item.entry.name, expected);
+    // PhotoKit may not provide a local size. A matching server name still
+    // lets us keep large videos out of the small-file copy slots.
+    final lane = _laneFor(
+      expected < 0 ? folder.byName[item.path.last]!.size : expected,
+    );
+    await lane.copies.acquire();
+    final File copy;
+    try {
+      engine.check(pair);
+      copy = item.staged = await _stage<File>(
+        active,
+        ActiveFile.copy,
+        () => _copyOut(item.path, item.entry, active),
+      );
+    } finally {
+      lane.copies.release();
+    }
+    final size = await copy.length();
+    if (expected >= 0 && size != expected) {
+      throw const FormatException('Source changed during comparison.');
+    }
+    final fingerprint = item.fingerprint = await _stage<String>(
       active,
       ActiveFile.check,
-      () => _fingerprintOf(copy),
+      () async {
+        await _checks.acquire();
+        try {
+          engine.check(pair);
+          return await _fingerprintOf(copy);
+        } finally {
+          _checks.release();
+        }
+      },
     );
+    engine.check(pair);
     // A file moved or copied on the device is recognised first, so it moves
     // on the server rather than being recorded in its old place.
-    if (await _reuseKnown(item, fingerprint, size) ||
-        await _alreadyInCloud(item, fingerprint, size)) {
-      await _release(item);
-      return true;
-    }
-    item.checkedInCloud = true;
+    final matched = await _withFingerprint(
+      fingerprint,
+      () async =>
+          await _reuseKnown(item, fingerprint, size) ||
+          await _alreadyInCloud(item, fingerprint, size),
+    );
+    if (matched) return true;
+    item.checkedFingerprint = fingerprint;
     active.step = ActiveFile.queue;
     return false;
   }
@@ -1123,11 +1175,12 @@ class _Uploader {
   /// The files of one cloud folder with their stored SHA-1s, listed once per
   /// run. Null when the provider cannot list checksums, so the upload checks
   /// its target as it always has.
-  final Map<String, _Listing?> _listings = {};
+  final Map<String, Future<_Listing?>> _listings = {};
 
-  Future<_Listing?> _listingOf(List<String> folder) async {
-    final key = folder.join('/');
-    if (_listings.containsKey(key)) return _listings[key];
+  Future<_Listing?> _listingOf(List<String> folder) =>
+      _listings.putIfAbsent(_pathKey(folder), () => _readListing(folder));
+
+  Future<_Listing?> _readListing(List<String> folder) async {
     final CloudChecksums? checks = switch (_client) {
       final CloudChecksums c => c,
       _ => null,
@@ -1135,9 +1188,10 @@ class _Uploader {
     if (checks == null) return null;
     try {
       final listing = await checks.checksumListing(session, folder);
-      return _listings[key] = _Listing(listing.files);
-    } on CloudException {
-      return _listings[key] = _Listing(const []);
+      return _Listing(listing.files);
+    } on CloudException catch (error) {
+      if (classifyFailure(error) == FailureKind.fatal) rethrow;
+      return _Listing(const []);
     }
   }
 

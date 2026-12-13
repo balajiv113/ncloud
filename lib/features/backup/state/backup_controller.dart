@@ -22,6 +22,7 @@ import '../engine/file_mark.dart';
 import '../engine/sync_runner.dart';
 import '../model/sync_rules.dart';
 import '../platform/sync_background.dart';
+import '../platform/backup_notifications.dart';
 import '../model/backup_schedule.dart';
 import '../platform/sync_run_lock.dart';
 
@@ -787,6 +788,9 @@ class BackupController extends ChangeNotifier {
       journal: journal,
       runLock: runLock,
       backgroundService: android ? backgroundService : null,
+      notifications: access is NativeFolderAccess
+          ? BackupNotifications()
+          : null,
       foreground: () => _foreground,
       accountKey: () => _accountKey,
       onChanged: _notify,

@@ -4,6 +4,8 @@
 /// is done, how much was already backed up, and how much went wrong.
 class SyncProgress {
   String phase = '';
+  int retrying = 0;
+  bool notificationsOff = false;
 
   /// Files found on the device that the pair's rules allow.
   int found = 0;
@@ -166,6 +168,8 @@ class SyncProgress {
 
   void reset() {
     phase = '';
+    retrying = 0;
+    notificationsOff = false;
     found = cloudChecked = toUpload = bytesTotal = transferred = bytesDone = 0;
     active.clear();
     alreadyBackedUp = recognised = moved = failed = blocked = conflicts = 0;

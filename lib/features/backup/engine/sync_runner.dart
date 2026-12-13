@@ -4,6 +4,7 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../platform/sync_background.dart';
+import '../platform/backup_notifications.dart';
 import 'dart:io';
 
 import '../archive/archive_upload.dart';
@@ -51,6 +52,7 @@ class SyncRunner {
     this.headless = false,
     this.prepareExecution,
     this.onBackgroundPause,
+    this.notifications,
     this.signedInAccount,
   }) : progress = progress ?? SyncProgress();
 
@@ -66,6 +68,7 @@ class SyncRunner {
   /// Android's upload service, which keeps a foreground run alive in the
   /// background. Null where there is none, as on iOS and for headless runs.
   final SyncBackground? backgroundService;
+  final BackupNotifications? notifications;
 
   /// Whether the app is in the foreground; a run stops when it is not, unless
   /// it is [headless] or Android's upload service keeps it alive.
@@ -174,11 +177,13 @@ class SyncRunner {
           throw StateError('Another manual or scheduled backup is running.');
         }
         await journal.writeState(pair.id, {
+          ...progress.toJson(),
+          'phase': 'Starting backup',
           'status': 'running',
           'started': DateTime.now().toUtc().toIso8601String(),
           'finished': null,
           'error': null,
-          'transferred': 0,
+          'errorCode': null,
           'cancel': false,
         });
         await prepareExecution?.call();
@@ -186,6 +191,9 @@ class SyncRunner {
         final service = backgroundService;
         _backgroundRequested =
             !headless && service != null && await service.permission();
+        if (!headless && service != null && !_backgroundRequested) {
+          progress.notificationsOff = true;
+        }
         if (_backgroundRequested) {
           await service!.start((reason) {
             backgroundReason = reason;
@@ -194,6 +202,7 @@ class SyncRunner {
           });
           _backgroundActive = true;
         }
+        _check(pair);
         final route = routeOf(pair);
         if (route == BackupRoute.accountToAccount) {
           await _transferAccountToAccount(session, pair);
@@ -208,7 +217,10 @@ class SyncRunner {
             journal: journal,
             progress: progress,
             check: _check,
-            onChanged: onChanged,
+            onChanged: () {
+              onChanged();
+              notifications?.update(progress);
+            },
             maxUploads: AdaptiveLimit.deviceMax,
             prefetch: 3,
           ).run(session, pair);
@@ -221,6 +233,7 @@ class SyncRunner {
                   '${progress.problems == 1 ? 'file' : 'files'} could not be '
                   'backed up';
       } on SyncStopped {
+        _stop = true;
         progress.phase = 'Paused · completed transfers are saved';
         error = backgroundReason;
       } on Object catch (e) {
@@ -233,6 +246,7 @@ class SyncRunner {
         if (locked) {
           try {
             state = await _settle(pair);
+            await notifications?.finish(progress, error: error, stopped: _stop);
           } finally {
             await runLock.release(pair.account);
           }

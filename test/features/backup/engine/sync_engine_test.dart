@@ -182,6 +182,44 @@ void main() {
 
   group('a file already on the server', () {
     test(
+      'cloud verification overlaps reads, shares one listing and waits before upload',
+      () async {
+        for (var i = 0; i < 20; i++) {
+          device.add('photo$i.jpg', bytes(i));
+          server.put('Backup/Camera/photo$i.jpg', bytes(i));
+        }
+        device.add('new.jpg', [42]);
+        var reading = 0, peak = 0;
+        final release = Completer<void>();
+        server.beforeDownload = () async {
+          reading++;
+          if (reading > peak) peak = reading;
+          if (reading >= 2 && !release.isCompleted) release.complete();
+          await release.future.timeout(const Duration(seconds: 3));
+          reading--;
+        };
+        int? checkedAtUpload;
+        server.beforeUpload = (_, _) {
+          checkedAtUpload = progress.cloudChecked;
+        };
+        await SyncEngine(
+          client: server,
+          access: device,
+          journal: journal,
+          progress: progress,
+          check: (_) {},
+          onChanged: () {},
+          maxUploads: 8,
+        ).run(account, pair());
+        expect(peak, inInclusiveRange(2, 4));
+        expect(server.checksumListings, 1);
+        expect(checkedAtUpload, 21);
+        expect(progress.recognised, 20);
+        expect(server.uploads, 1);
+        expect(device.staging.listSync(), isEmpty);
+      },
+    );
+    test(
       'an interrupted existing-folder scan continues past seven files',
       () async {
         for (var i = 0; i < 16; i++) {

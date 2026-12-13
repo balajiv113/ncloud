@@ -86,6 +86,7 @@ class BackupNumbers {
   const BackupNumbers({
     this.found = 0,
     this.toUpload = 0,
+    this.cloudChecked,
     this.transferred = 0,
     this.recognised = 0,
     this.moved = 0,
@@ -106,6 +107,7 @@ class BackupNumbers {
 
   final int found;
   final int toUpload;
+  final int? cloudChecked;
   final int transferred;
   final int recognised;
   final int moved;
@@ -130,6 +132,7 @@ class BackupNumbers {
   factory BackupNumbers.fromProgress(SyncProgress p) => BackupNumbers(
     found: p.found,
     toUpload: p.toUpload,
+    cloudChecked: p.phase == 'Checking cloud copies' ? p.cloudChecked : null,
     transferred: p.transferred,
     recognised: p.recognised,
     moved: p.moved,
@@ -158,10 +161,16 @@ class BackupNumbers {
     int number(String key) => (state?[key] as num?)?.toInt() ?? 0;
     final toUpload = number('toUpload');
     final settled =
-        number('transferred') + number('recognised') + number('failed');
+        number('transferred') +
+        number('recognised') +
+        number('moved') +
+        number('failed');
     return BackupNumbers(
       found: number('found'),
       toUpload: toUpload,
+      cloudChecked: state?['phase'] == 'Checking cloud copies'
+          ? number('cloudChecked')
+          : null,
       transferred: number('transferred'),
       recognised: number('recognised'),
       moved: number('moved'),
@@ -220,8 +229,12 @@ class BackupNumbers {
 
   /// "3,204 of 12,460", or null before the amount of work is known.
   String? get progressLine => toUpload > 0
-      ? '${formatCount(settled)} of ${formatCount(toUpload)}'
+      ? '${formatCount(cloudChecked ?? settled)} of ${formatCount(toUpload)}'
       : null;
+
+  double? get stageFraction => cloudChecked != null && toUpload > 0
+      ? (cloudChecked! / toUpload).clamp(0.0, 1.0)
+      : fraction;
 
   /// "26%", or null while unknown.
   String? get percent =>
