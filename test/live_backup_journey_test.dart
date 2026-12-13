@@ -237,7 +237,7 @@ void main() {
         );
         // The same name and image, exported today, with and without Google's
         // supplemental record. Only the sidecar supplies a camera date.
-        const filename = '2013-01-01.jpg';
+        const filename = '2013-12-15.jpg';
         final untagged = image.encodeJpg(image.Image(width: 24, height: 20));
         final original = DateTime.utc(2013, 12, 15, 12, 26, 25);
         final now = DateTime.now().toUtc();
@@ -260,7 +260,7 @@ void main() {
             );
             source.addFile(
               ArchiveFile(
-                '$filename.supplemental-metadata.json',
+                '2013-12-15.supplemental-metadata.json',
                 info.length,
                 info,
               ),
@@ -277,6 +277,15 @@ void main() {
             path: destination,
           )).files.single;
           final expected = hasSidecar ? original : now;
+          if (hasSidecar) {
+            final downloaded = BytesBuilder();
+            await (await client.download(
+              account,
+              file,
+            )).stream.forEach(downloaded.add);
+            final tags = image.decodeJpgExif(downloaded.takeBytes())!;
+            expect(tags.exifIfd[0x9003].toString(), '2013:12:15 12:26:25');
+          }
           expect(
             file.modified!.difference(expected).inSeconds.abs(),
             lessThan(3),
