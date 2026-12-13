@@ -230,33 +230,48 @@ class TimelineScrubberState extends State<TimelineScrubber> {
                                 key: const ValueKey('timeline-scrubber'),
                                 width: 48,
                                 height: _thumbHeight,
-                                child: Center(
-                                  child: Container(
-                                    width: 34,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color:
-                                          theme.colorScheme.secondaryContainer,
-                                      borderRadius:
-                                          const BorderRadius.horizontal(
-                                            left: Radius.circular(22),
+                                child: !_dragging
+                                    ? Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Container(
+                                          width: 4,
+                                          height: 40,
+                                          decoration: BoxDecoration(
+                                            color: theme.colorScheme.primary,
+                                            borderRadius: BorderRadius.circular(
+                                              2,
+                                            ),
                                           ),
-                                      boxShadow: const [
-                                        BoxShadow(
-                                          blurRadius: 6,
-                                          color: Color(0x33000000),
                                         ),
-                                      ],
-                                    ),
-                                    child: Icon(
-                                      Icons.unfold_more,
-                                      size: 20,
-                                      color: theme
-                                          .colorScheme
-                                          .onSecondaryContainer,
-                                    ),
-                                  ),
-                                ),
+                                      )
+                                    : Center(
+                                        child: Container(
+                                          width: 34,
+                                          height: 44,
+                                          decoration: BoxDecoration(
+                                            color: theme
+                                                .colorScheme
+                                                .secondaryContainer,
+                                            borderRadius:
+                                                const BorderRadius.horizontal(
+                                                  left: Radius.circular(22),
+                                                ),
+                                            boxShadow: const [
+                                              BoxShadow(
+                                                blurRadius: 6,
+                                                color: Color(0x33000000),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Icon(
+                                            Icons.unfold_more,
+                                            size: 20,
+                                            color: theme
+                                                .colorScheme
+                                                .onSecondaryContainer,
+                                          ),
+                                        ),
+                                      ),
                               ),
                             ),
                           ],

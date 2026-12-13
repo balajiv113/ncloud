@@ -29,6 +29,63 @@ String page(int offset, int count) => multistatus(
 
 void main() {
   testWidgets(
+    'photo grid and All Albums keep separate scroll positions after viewing a photo',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final files = sampleFiles();
+      final photo = files.firstWhere((f) => f.isImage);
+      for (var i = 0; i < 26; i++) {
+        final folder = 'Collection ${i.toString().padLeft(2, '0')}';
+        files.add(
+          CloudFile(path: ['Photos', folder], name: folder, isDirectory: true),
+        );
+        for (var j = 0; j < 45; j++) {
+          files.add(photo.atPath(['Photos', folder, 'image-$j.jpg']));
+        }
+      }
+      final c = await pumpSampleLibrary(
+        tester,
+        controller: sampleController(SampleLibrary(files: files)),
+      );
+      Future<void> tap(Finder f) async {
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Albums'));
+      await tap(find.byKey(const ValueKey('View all Albums')));
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      scroll.jumpTo(1300);
+      await tester.pumpAndSettle();
+      final card = find.textContaining('Collection ').hitTestable().first;
+      final albumOffset = scroll.offset;
+      expect(albumOffset, greaterThan(1000));
+      await tap(card);
+      expect(c.smartAlbumOpen, isTrue);
+      scroll.jumpTo(610);
+      await tester.pumpAndSettle();
+      final photoOffset = scroll.offset;
+      final tile = find
+          .bySemanticsLabel(RegExp(r'^image-\d+\.jpg$'))
+          .hitTestable()
+          .first;
+      await tap(tile);
+      await tap(find.byTooltip('Back to library'));
+      expect(scroll.offset, closeTo(photoOffset, 1));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(c.albumHome, isTrue);
+      expect(scroll.offset, closeTo(albumOffset, 1));
+      expect(card, findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'choosing a source scopes Timeline and Smart Albums and stays on the current tab',
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);
@@ -99,6 +156,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.hasMore, isTrue);
       expect(find.textContaining('219 items'), findsOneWidget);
+      // The date button sits inside the same right-edge strip as fast scroll.
+      final edge = find.byKey(const ValueKey('timeline-scrubber-edge'));
+      expect(
+        tester
+            .getRect(edge)
+            .contains(tester.getCenter(find.byTooltip('Select Today'))),
+        isTrue,
+      );
       await tester.tap(find.byTooltip('Select Today'));
       await tester.pumpAndSettle();
       expect(find.text('217 selected'), findsOneWidget);

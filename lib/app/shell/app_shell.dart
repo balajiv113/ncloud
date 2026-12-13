@@ -52,6 +52,7 @@ class _AppShellState extends State<AppShell>
   final _search = TextEditingController();
   final _scroll = ScrollController();
   final Map<Destination, double> _destinationOffsets = {};
+  double? _albumReturnOffset;
   late final AnimationController _destinationAnimation;
   late final CurvedAnimation _destinationCurve;
   late Destination _lastDestination;
@@ -293,11 +294,15 @@ class _AppShellState extends State<AppShell>
 
   /// Leaves search, selection and filters behind and returns to the top.
   void _resetView({bool keepAlbumSection = false}) {
+    if (keepAlbumSection && _albumHome && _scroll.hasClients) {
+      _albumReturnOffset = _scroll.offset;
+    }
     setState(() => _reset(keepAlbumSection: keepAlbumSection));
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _reset({bool keepAlbumSection = false}) {
+    if (!keepAlbumSection) _albumReturnOffset = null;
     _completeSelection = null;
     _selectionRequest = null;
     _search.clear();
@@ -339,8 +344,11 @@ class _AppShellState extends State<AppShell>
       _resetView();
     } else if ((_album && !_albumHome) ||
         c.destination == Destination.sharedFolder) {
-      _resetView(keepAlbumSection: true);
+      final offset = _albumReturnOffset ?? 0;
+      _albumReturnOffset = null;
+      setState(() => _reset(keepAlbumSection: true));
       c.select(Destination.albums);
+      _restoreScroll(c.target, offset);
     } else if (_collection) {
       _navigate(Destination.albums);
     } else {
@@ -374,7 +382,28 @@ class _AppShellState extends State<AppShell>
     setState(() => _view.toggle(file));
   }
 
-  void _open(CloudFile file, List<CloudFile> visible) {
+  void _restoreScroll(
+    BrowseTarget target,
+    double offset, {
+    String? key,
+    double? rowY,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(c.target, target) || !_scroll.hasClients) {
+        return;
+      }
+      final row = key == null ? null : _tracker.offsetOf(key);
+      final desired = row != null && rowY != null ? row - rowY : offset;
+      final position = _scroll.position;
+      final next = desired.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if ((position.pixels - next).abs() > .5) _scroll.jumpTo(next);
+    });
+  }
+
+  Future<void> _open(CloudFile file, List<CloudFile> visible) async {
     if (_view.selecting) {
       _toggle(file);
     } else if (file.isDirectory) {
@@ -382,7 +411,11 @@ class _AppShellState extends State<AppShell>
       c.openFolder(file);
     } else if (file.isMedia) {
       final media = visible.where((f) => f.isMedia).toList();
-      Navigator.push(
+      final target = c.target;
+      final offset = _scroll.hasClients ? _scroll.offset : 0.0;
+      final row = _drive ? null : _tracker.offsetOf(file.key);
+      final rowY = row == null ? null : row - offset;
+      await Navigator.push(
         context,
         PageRouteBuilder<void>(
           transitionDuration: MediaQuery.disableAnimationsOf(context)
@@ -402,6 +435,9 @@ class _AppShellState extends State<AppShell>
           ),
         ),
       );
+      if (mounted && identical(c.target, target)) {
+        _restoreScroll(target, offset, key: file.key, rowY: rowY);
+      }
     } else {
       fileActions(context, c, file);
     }

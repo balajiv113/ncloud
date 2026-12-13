@@ -128,8 +128,7 @@ class TimelineSlivers extends StatelessWidget {
                   eligible.isNotEmpty &&
                   eligible.every((f) => selected.contains(f.key));
               return Padding(
-                // Keep the whole selection target clear of the scrubber.
-                padding: const EdgeInsets.only(left: 16, right: 48),
+                padding: const EdgeInsets.only(left: 16, right: 4),
                 child: Row(
                   children: [
                     Expanded(
