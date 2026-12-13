@@ -154,6 +154,9 @@ class PreparedImport implements FolderAccess {
       if (media.any((item) => inSection(item.path))) {
         media.removeWhere((item) => !inSection(item.path));
       }
+      if (kind == ExportKind.googlePhotos) {
+        index.matchGoogleStems(media.map((item) => item.path));
+      }
       int files = 0, dates = 0, locations = 0, companions = 0, unmatched = 0;
       final reviewDates = <String>[];
       final today = DateTime.now();
@@ -180,6 +183,14 @@ class PreparedImport implements FolderAccess {
         if (kind == ExportKind.googlePhotos &&
             (data?.taken == null || data?.taken == data?.added)) {
           cameraDate = originalPhotoDate(target);
+          // Equal Takeout clocks are valid. An older camera clock may reveal
+          // a scan uploaded later, but a newer edit must not replace Google's
+          // original capture time just because the two Google clocks agree.
+          if (cameraDate != null &&
+              data?.taken != null &&
+              cameraDate.isAfter(data!.taken!)) {
+            cameraDate = null;
+          }
           if (cameraDate != null && data != null) {
             // Keep the original camera tags even when adding GPS or a caption.
             data = ExportMetadata(
@@ -217,10 +228,8 @@ class PreparedImport implements FolderAccess {
           datedToday++;
         }
         // Keep this report outside files/ so it never enters the backup.
-        if (capture == null || (cameraDate == null && data?.added == capture)) {
-          final reason = capture != null
-              ? 'Google capture and upload times match'
-              : data == null
+        if (capture == null) {
+          final reason = data == null
               ? 'No matching metadata; using ZIP date'
               : 'No capture date found; using ZIP date';
           reviewDates.add(
@@ -315,7 +324,9 @@ class PreparedImport implements FolderAccess {
     if (!await file.exists()) return const {};
     return {
       for (final line in await file.readAsLines())
-        line.split('\t').first: line.split('\t').last,
+        // Previously equal Google clocks were flagged even with a valid date.
+        if (!line.endsWith(' · Google capture and upload times match'))
+          line.split('\t').first: line.split('\t').last,
     };
   }
 

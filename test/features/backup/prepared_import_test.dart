@@ -251,6 +251,73 @@ void main() {
   );
 
   test(
+    'equal 2013 Takeout timestamps beat newer EXIF and match extensionless sidecars',
+    () async {
+      final recent = image.Image(width: 12, height: 12);
+      recent.exif.exifIfd[0x9003] = image.IfdValueAscii('2026:12:13 12:00:00');
+      final date = {
+        'timestamp': '1387110385',
+        'formatted': 'Dec 15, 2013, 12:26:25 PM UTC',
+      };
+      final metadata = json({
+        'title': '2013-12-15',
+        'creationTime': date,
+        'photoTakenTime': date,
+        'geoData': {'latitude': 0.0, 'longitude': 0.0, 'altitude': 0.0},
+      });
+      final path = zip('2013', {
+        'Photos/2013-01-01.jpg': image.encodeJpg(recent),
+        'Photos/2013-01-01.jpg.supplemental-metadata.json': metadata,
+        'Album/2013-12-15.JPG': jpeg,
+        'Album/2013-12-15.json': metadata,
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      await sync.run(rule);
+      expect(server.uploadLog, hasLength(2));
+      for (final upload in server.uploadLog) {
+        expect(
+          upload.modified!.toUtc(),
+          DateTime.utc(2013, 12, 15, 12, 26, 25),
+          reason: upload.path.last,
+        );
+        final exif = image.decodeJpgExif(
+          Uint8List.fromList(server.files[upload.path.join('/')]!.bytes),
+        )!;
+        expect(exif.exifIfd[0x9003].toString(), '2013:12:15 12:26:25');
+        expect(exif.gpsIfd[2], isNull);
+      }
+      expect(sync.results[rule.id]?['reviewDates'], 0);
+    },
+  );
+
+  test(
+    'extensionless titles do not transfer dates to another photo or video',
+    () {
+      final index = ExportIndex(ExportKind.googlePhotos);
+      final info = json({
+        'title': '2013-12-15',
+        'photoTakenTime': {'timestamp': '1387110385'},
+      });
+      index.add('A/2013-12-15.json', info);
+      index.add('B/other.jpg.json', info);
+      index.matchGoogleStems([
+        'A/2013-12-15.jpg',
+        'A/2013-12-15.mov',
+        'B/other.jpg',
+        'B/2013-12-15.jpg',
+      ]);
+      expect(index.lookup('A/2013-12-15.jpg'), isNull);
+      expect(index.lookup('A/2013-12-15.mov'), isNull);
+      expect(index.lookup('B/2013-12-15.jpg'), isNull);
+      expect(index.lookup('B/other.jpg')?.taken?.year, 2013);
+    },
+  );
+
+  test(
     'a recent Google upload does not replace an older EXIF capture date',
     () async {
       final original = image.Image(width: 8, height: 4);

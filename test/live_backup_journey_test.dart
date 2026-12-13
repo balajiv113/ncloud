@@ -239,7 +239,7 @@ void main() {
         // supplemental record. Only the sidecar supplies a camera date.
         const filename = '2013-01-01.jpg';
         final untagged = image.encodeJpg(image.Image(width: 24, height: 20));
-        final original = DateTime.utc(2013, 1, 1, 12);
+        final original = DateTime.utc(2013, 12, 15, 12, 26, 25);
         final now = DateTime.now().toUtc();
         for (final hasSidecar in [true, false]) {
           final destination = [...pair.remote, 'sidecar-$hasSidecar'];
@@ -252,12 +252,10 @@ void main() {
           if (hasSidecar) {
             final info = utf8.encode(
               jsonEncode({
-                'photoTakenTime': {
-                  'timestamp': '${original.millisecondsSinceEpoch ~/ 1000}',
-                },
-                'creationTime': {
-                  'timestamp': '${now.millisecondsSinceEpoch ~/ 1000}',
-                },
+                'title': '2013-12-15',
+                'photoTakenTime': {'timestamp': '1387110385'},
+                'creationTime': {'timestamp': '1387110385'},
+                'geoData': {'latitude': 0.0, 'longitude': 0.0},
               }),
             );
             source.addFile(

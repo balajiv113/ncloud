@@ -100,6 +100,7 @@ class ExportIndex {
   final ExportKind kind;
   final _exact = <String, ExportMetadata>{};
   final _aliases = <String, ExportMetadata?>{};
+  final _extensionless = <String, ExportMetadata?>{};
   int malformed = 0;
   int memories = 0;
 
@@ -145,6 +146,15 @@ class ExportIndex {
         if (numbered != original) _exact[numbered] = data;
         if (json['title'] case final String title when number.isEmpty) {
           _alias('$parent$title', data);
+          if (!title.contains('.') &&
+              title.isNotEmpty &&
+              !title.contains('/')) {
+            _extensionless.update(
+              '$parent$title',
+              (previous) => null,
+              ifAbsent: () => data,
+            );
+          }
         }
         return;
       }
@@ -191,6 +201,32 @@ class ExportIndex {
       }
     } on FormatException {
       malformed++;
+    }
+  }
+
+  /// A title without an extension can identify a photo only if both the
+  /// sidecar and the media stem are unique in the same export folder.
+  void matchGoogleStems(Iterable<String> paths) {
+    if (_extensionless.isEmpty) return;
+    final unique = <String, String?>{};
+    final assigned = <ExportMetadata>{};
+    for (final path in paths) {
+      if (_exact[path] case final data?) assigned.add(data);
+      final dot = path.lastIndexOf('.');
+      if (dot <= path.lastIndexOf('/')) continue;
+      final stem = path.substring(0, dot);
+      if (_extensionless[stem] == null) continue;
+      unique.update(stem, (_) => null, ifAbsent: () => path);
+    }
+    for (final entry in unique.entries) {
+      final path = entry.value;
+      final data = _extensionless[entry.key];
+      if (path != null &&
+          data != null &&
+          !assigned.contains(data) &&
+          !_aliases.containsKey(path)) {
+        _aliases[path] = data;
+      }
     }
   }
 
