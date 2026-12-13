@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ncloud/app/app_controller.dart';
+import 'package:ncloud/app/browse_target.dart';
+import 'package:ncloud/core/cloud/cloud_backend.dart';
+import 'package:ncloud/models.dart';
 import 'package:ncloud/core/storage/local_cache.dart';
 import 'package:ncloud/main.dart';
 import 'package:ncloud/providers/nextcloud/nextcloud_client.dart';
@@ -17,6 +20,31 @@ import 'memories_test.dart' show indexedTransport;
 import 'nextcloud_client_test.dart' show account;
 import 'preview_test.dart' show png;
 import 'timeline_speed_test.dart' show multipreviewBody;
+import 'support/sample_library.dart';
+
+class _SlowAlbums extends SampleLibrary {
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<FolderListing> listFolder(
+    Account account,
+    List<String> path, {
+    bool metadataOnly = false,
+    bool optional = false,
+  }) async {
+    if (!metadataOnly && path.join('/') == 'Photos') {
+      if (!started.isCompleted) started.complete();
+      await release.future;
+    }
+    return super.listFolder(
+      account,
+      path,
+      metadataOnly: metadataOnly,
+      optional: optional,
+    );
+  }
+}
 
 MockClient warmTransport(
   List<http.Request> calls, {
@@ -47,6 +75,28 @@ MockClient warmTransport(
 }
 
 void main() {
+  test(
+    'a slow folder scan never holds Photos behind the first sign-in screen',
+    () async {
+      final cloud = _SlowAlbums();
+      final app = sampleController(cloud);
+      addTearDown(app.dispose);
+      final opening = app.initialize();
+      try {
+        await cloud.started.future.timeout(const Duration(seconds: 2));
+        await opening.timeout(const Duration(seconds: 2));
+        expect(app.warmUp.warming, isFalse);
+        expect(app.items, isNotEmpty);
+        expect(app.discoveringAlbums, isTrue);
+      } finally {
+        cloud.release.complete();
+      }
+      await app.select(Destination.albums);
+      expect(app.smartAlbums, isNotEmpty);
+      expect(app.discoveringAlbums, isFalse);
+    },
+  );
+
   late Directory root;
   late LocalCache cache;
   final key = 'warm-v2|${account.server}|${account.userId}';

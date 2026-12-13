@@ -47,6 +47,15 @@ To change servers, use **Settings → Sign out**. This clears local credentials,
 backup rules for the signed-in account and cached files. Server files and
 original phone photos are unaffected.
 
+## Smart albums
+
+Albums appear as ncloud discovers them. You can browse Photos while discovery
+continues. To narrow a large folder tree, open **Albums → View options →
+Choose photo source** and select the folder containing your photo library.
+The first folder with its own photos or videos on each branch becomes an album.
+An album includes its subfolders. Loose photos at the source root do not hide
+the albums below it. A completed catalogue stays visible during refresh.
+
 ## Back up your phone
 
 1. Open **Set up backup** on Photos or **Settings → Backup**, then tap **Add backup**.

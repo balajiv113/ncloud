@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import '../../core/cloud/cloud_backend.dart';
 import '../../core/storage/local_cache.dart';
@@ -11,6 +12,9 @@ import '../../models.dart';
 /// unchanged), and drops results that arrive after the account or a newer load
 /// replaced them.
 class AlbumCatalogue {
+  static const _parallelFolders = 4;
+  static const _coverBatch = 80;
+  static const _batchThreshold = 12;
   AlbumCatalogue({
     required this.client,
     required this.cache,
@@ -170,14 +174,25 @@ class AlbumCatalogue {
         }
       }
     }
-    final etag = cache == null
-        ? null
-        : (await client.listFolder(
-            session,
-            root,
-            metadataOnly: true,
-            optional: true,
-          )).revision;
+    // Only a stale snapshot needs a revision before deciding whether to walk.
+    // On first load the ETag is useful for next time, not a prerequisite.
+    Future<String?> revision() async {
+      if (cache == null) return null;
+      try {
+        return (await client.listFolder(
+          session,
+          root,
+          metadataOnly: true,
+          optional: true,
+        )).revision;
+      } on Object {
+        // An optional revision lookup must not block discovery.
+        return null;
+      }
+    }
+
+    final pendingRevision = revision();
+    final etag = !refresh && _updated != null ? await pendingRevision : null;
     if (!_current(generation, session)) {
       return;
     }
@@ -199,63 +214,19 @@ class AlbumCatalogue {
     try {
       await ensureIndex(session);
       if (!_current(generation, session)) return;
-      final queue = <PhotoFolder>[PhotoFolder(root, [])];
-      final found = <String, SmartAlbum>{};
-      while (queue.isNotEmpty) {
-        if (!_current(generation, session)) {
-          return;
-        }
-        final folder = queue.removeAt(0);
-        // The first folder with its own media on each branch is an album
-        // (including everything below it); folders that only group other
-        // folders are walked through. Loose media at the source root never
-        // hides the albums inside it.
-        final atRoot = folder.path.length == root.length;
-        List<PhotoFolder> children;
-        List<CloudFile> covers;
-        if (indexAvailable()) {
-          final result = await client.photoFolder(
-            session,
-            folder,
-            includeChildrenWithMedia: atRoot,
-          );
-          covers = result.covers;
-          children = result.children;
-        } else {
-          final contents = await listFolder(
-            session,
-            folder.path,
-            force: refresh,
-            isCurrent: () => generation == _version,
-          );
-          covers = contents.where((f) => f.isMedia).take(1).toList();
-          children = covers.isNotEmpty && !atRoot
-              ? []
-              : contents
-                    .where((f) => f.isDirectory)
-                    .map((f) => PhotoFolder(f.path, []))
-                    .toList();
-        }
-        if (!_current(generation, session)) {
-          return;
-        }
-        if (covers.isNotEmpty) {
-          final album = SmartAlbum(path: folder.path, files: covers);
-          found[album.key] = album;
-        }
-        queue.addAll(children);
-        discovered++;
-      }
+      final found = await _walk(session, root, generation, refresh);
+      if (!_current(generation, session)) return;
       smart
         ..clear()
-        ..addAll(found.values);
-      _updated = DateTime.now();
-      _etag = etag;
+        ..addAll(found);
       onChanged();
       await nativeLoad;
+      final revision = await pendingRevision;
       if (!_current(generation, session)) {
         return;
       }
+      _updated = DateTime.now();
+      _etag = revision;
       await _save(key);
     } catch (e) {
       if (_current(generation, session)) {
@@ -270,6 +241,179 @@ class AlbumCatalogue {
     }
   }
 
+  /// Independent branches share a small work queue. A grouping folder can
+  /// enqueue its children without waiting for a slower sibling to finish.
+  Future<List<SmartAlbum>> _walk(
+    Account session,
+    List<String> root,
+    int generation,
+    bool refresh,
+  ) async {
+    final source = PhotoFolder(root, const []);
+    final queue = Queue<PhotoFolder>()..add(source);
+    final batches = Queue<List<PhotoFolder>>();
+    var batchSupported = true;
+    final indexed = indexAvailable();
+    final cold = smart.isEmpty;
+    final children = <PhotoFolder, List<PhotoFolder>>{};
+    final albums = <PhotoFolder, SmartAlbum>{};
+    final seen = {root.map(Uri.encodeComponent).join('/')};
+    final finished = Completer<void>();
+    var active = 0;
+    Timer? repaint;
+    bool current() => !finished.isCompleted && _current(generation, session);
+
+    void publish(PhotoFolder folder, List<CloudFile> covers) {
+      final album = SmartAlbum(path: folder.path, files: covers);
+      albums[folder] = album;
+      // Keep a complete old catalogue visible during refresh. Never persist a
+      // partial first scan, and don't rebuild the gallery for every response.
+      if (!cold) return;
+      smart.add(album);
+      if (smart.length == 1) {
+        onChanged();
+      } else {
+        repaint ??= Timer(const Duration(milliseconds: 150), () {
+          repaint = null;
+          if (current()) onChanged();
+        });
+      }
+    }
+
+    void enqueue(List<PhotoFolder> next) {
+      if (!indexed || !batchSupported || next.length < _batchThreshold) {
+        queue.addAll(next);
+        return;
+      }
+      // Don't put the first cards behind a potentially slow DAV search.
+      queue.addAll(next.take(2));
+      for (var start = 2; start < next.length; start += _coverBatch) {
+        batches.add(
+          next.sublist(start, (start + _coverBatch).clamp(0, next.length)),
+        );
+      }
+    }
+
+    // Memories can return a preview inherited from a nested album. One DAV
+    // lookup resolves many covers, but only a *direct* child proves an album.
+    // Missing, moved or inherited covers still get the normal folder check.
+    Future<void> resolveCovers(List<PhotoFolder> batch) async {
+      final ids = {
+        for (final folder in batch) ?folder.previews.firstOrNull?.id,
+      };
+      if (!batchSupported || ids.isEmpty) {
+        queue.addAll(batch);
+        return;
+      }
+      final Map<String, CloudFile> files;
+      try {
+        files = await client.resolveFileIds(session, ids.toList());
+      } on Exception {
+        batchSupported = false;
+        queue.addAll(batch);
+        return;
+      }
+      if (!current()) return;
+      for (final folder in batch) {
+        final file = files[folder.previews.firstOrNull?.id];
+        if (file != null &&
+            file.isMedia &&
+            !file.isDirectory &&
+            !file.pending &&
+            file.path.length == folder.path.length + 1 &&
+            pathStartsWith(file.path, folder.path)) {
+          discovered++;
+          publish(folder, folder.previews);
+        } else {
+          queue.add(folder);
+        }
+      }
+    }
+
+    Future<void> visit(PhotoFolder folder) async {
+      final atRoot = identical(folder, source);
+      final List<CloudFile> covers;
+      final List<PhotoFolder> branches;
+      if (indexed) {
+        final result = await client.photoFolder(
+          session,
+          folder,
+          includeChildrenWithMedia: atRoot,
+        );
+        covers = result.covers;
+        branches = result.children;
+      } else {
+        final contents = await listFolder(
+          session,
+          folder.path,
+          force: refresh,
+          isCurrent: current,
+        );
+        covers = contents.where((file) => file.isMedia).take(1).toList();
+        branches = [
+          if (atRoot || covers.isEmpty)
+            for (final file in contents)
+              if (file.isDirectory) PhotoFolder(file.path, const []),
+        ];
+      }
+      if (!current()) return;
+      discovered++;
+      // A preview can be inherited from a descendant. Stop only at the first
+      // folder with direct media, except for loose photos at the source root.
+      if (atRoot || covers.isEmpty) {
+        final next = [
+          for (final child in branches)
+            if (child.path.length == folder.path.length + 1 &&
+                pathStartsWith(child.path, folder.path) &&
+                seen.add(child.path.map(Uri.encodeComponent).join('/')))
+              child,
+        ];
+        children[folder] = next;
+        enqueue(next);
+      }
+      if (covers.isNotEmpty) publish(folder, covers);
+    }
+
+    void pump() {
+      if (finished.isCompleted) return;
+      while (current() &&
+          active < _parallelFolders &&
+          (queue.isNotEmpty || batches.isNotEmpty)) {
+        active++;
+        final task = queue.isNotEmpty
+            ? visit(queue.removeFirst())
+            : resolveCovers(batches.removeFirst());
+        task.then(
+          (_) {
+            active--;
+            pump();
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!finished.isCompleted) finished.completeError(error, stack);
+          },
+        );
+      }
+      if (active == 0) finished.complete();
+    }
+
+    pump();
+    try {
+      await finished.future;
+    } finally {
+      repaint?.cancel();
+    }
+    if (!_current(generation, session)) return const [];
+    // Network completion order must not change the saved discovery order.
+    final ordered = <SmartAlbum>[];
+    queue.add(source);
+    while (queue.isNotEmpty) {
+      final folder = queue.removeFirst();
+      if (albums[folder] case final album?) ordered.add(album);
+      queue.addAll(children[folder] ?? const []);
+    }
+    return ordered;
+  }
+
   Future<void> _save(String key) async {
     await cache?.writeDocument(key, {
       'updated': _updated!.toIso8601String(),
@@ -282,10 +426,12 @@ class AlbumCatalogue {
   Future<void> _loadServerAlbums(Account session, int generation) async {
     serverError = null;
     try {
-      final own = await client.albums(session);
-      final shared = await client.albums(session, shared: true);
+      final lists = await Future.wait([
+        client.albums(session),
+        client.albums(session, shared: true),
+      ]);
       if (_current(generation, session)) {
-        server = [...own, ...shared];
+        server = lists.expand((list) => list).toList();
       }
     } catch (e) {
       if (_current(generation, session)) {

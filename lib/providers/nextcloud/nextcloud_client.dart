@@ -1299,23 +1299,35 @@ class NextcloudClient
     PhotoFolder folder, {
     bool includeChildrenWithMedia = false,
   }) async {
-    final direct = (await timelineDays(
-      account,
-      path: folder.path,
-      recursive: false,
-      existenceOnly: true,
-    ))!;
-    final covers = direct.isEmpty
-        ? <CloudFile>[]
-        : folder.previews.isNotEmpty
-        ? folder.previews
-        : await _timelineCover(account, folder.path, direct.first.id);
-    final children = direct.isEmpty || includeChildrenWithMedia
-        ? (await _timelineFolders(
-            account,
-            folder.path,
-          )).where((child) => child.previews.isNotEmpty).toList()
-        : <PhotoFolder>[];
+    var covers = <CloudFile>[];
+    var children = <PhotoFolder>[];
+    Future<void> readCovers() async {
+      final direct = (await timelineDays(
+        account,
+        path: folder.path,
+        recursive: false,
+        existenceOnly: true,
+      ))!;
+      if (direct.isNotEmpty) {
+        covers = folder.previews.isNotEmpty
+            ? folder.previews
+            : await _timelineCover(account, folder.path, direct.first.id);
+      }
+    }
+
+    Future<void> readChildren() async {
+      final folders = await _timelineFolders(account, folder.path);
+      children = folders.where((child) => child.previews.isNotEmpty).toList();
+    }
+
+    // The source always needs its children. Elsewhere, only walk through
+    // grouping folders; opening an album includes its descendants already.
+    if (includeChildrenWithMedia) {
+      await Future.wait([readCovers(), readChildren()]);
+    } else {
+      await readCovers();
+      if (covers.isEmpty) await readChildren();
+    }
     return (covers: covers, children: children);
   }
 

@@ -83,6 +83,121 @@ MockClient indexedTransport(List<http.Request> calls) =>
 
 void main() {
   test(
+    'wide Memories tree resolves direct covers in batches and keeps grouping folders out',
+    () async {
+      final slow = Completer<void>();
+      final first = Completer<void>();
+      final lookups = <String>[];
+      var searches = 0;
+      var supportsSearch = true;
+      Map<String, Object> folder(String name, int id) => {
+        'name': name,
+        'previews': [
+          {'fileid': id},
+        ],
+      };
+      final controller =
+          AppController(
+              store: MemoryStore(),
+              client: NextcloudClient(
+                transport: MockClient((r) async {
+                  if (r.url.path.endsWith('/shares')) return emptyIncoming();
+                  if (r.method == 'PROPFIND') return http.Response('', 404);
+                  if (r.method == 'SEARCH') {
+                    searches++;
+                    if (!supportsSearch) return http.Response('', 405);
+                    final ids = RegExp(
+                      r'<d:literal>(\d+)</d:literal>',
+                    ).allMatches(r.body).map((m) => int.parse(m[1]!)).toList();
+                    expect(
+                      ids.length,
+                      lessThanOrEqualTo(NextcloudClient.fileIdLimit),
+                    );
+                    final entries = ids.where((id) => id != 115).map((id) {
+                      final parent = id == 14 ? 'f14/deep' : 'f$id';
+                      return responseEntry(
+                        href:
+                            '/nextcloud/remote.php/dav/files/alice/Photos/$parent/a.jpg',
+                      ).replaceAll(
+                        '<oc:fileid>42</oc:fileid>',
+                        '<oc:fileid>$id</oc:fileid>',
+                      );
+                    });
+                    return http.Response(multistatus(entries.join()), 207);
+                  }
+                  final path = r.url.queryParameters['folder'];
+                  if (r.url.path.endsWith('/folders/sub')) {
+                    if (path == '/Photos') {
+                      return jsonResponse([
+                        for (var i = 0; i < 120; i++) folder('f$i', i),
+                      ]);
+                    }
+                    if (path == '/Photos/f14') {
+                      return jsonResponse([folder('deep', 14)]);
+                    }
+                    fail('unexpected traversal: $path');
+                  }
+                  if (r.url.path.endsWith('/days')) {
+                    lookups.add(path!);
+                    if (path == '/Photos/f0') await slow.future;
+                    return jsonResponse(
+                      path == '/Photos' || path == '/Photos/f14'
+                          ? []
+                          : [
+                              {'dayid': 21000, 'count': 1},
+                            ],
+                    );
+                  }
+                  return jsonResponse([]);
+                }),
+              ),
+            )
+            ..account = account.withPhotoRoot(['Photos'])
+            ..timelineIndexAvailable = true;
+      addTearDown(controller.dispose);
+      controller.addListener(() {
+        if (controller.smartAlbums.isNotEmpty && !first.isCompleted) {
+          first.complete();
+        }
+      });
+      final loading = controller.select(Destination.albums);
+      try {
+        await first.future.timeout(const Duration(seconds: 2));
+        expect(controller.discoveringAlbums, isTrue);
+      } finally {
+        slow.complete();
+      }
+      await loading;
+      expect(controller.catalogueError, isNull);
+      expect(searches, 2);
+      expect(
+        lookups,
+        unorderedEquals([
+          '/Photos',
+          '/Photos/f0',
+          '/Photos/f1',
+          '/Photos/f14',
+          '/Photos/f14/deep',
+          '/Photos/f115',
+        ]),
+      );
+      expect(controller.smartAlbums.map((a) => a.name), [
+        for (var i = 0; i < 120; i++)
+          if (i != 14) 'f$i',
+        'deep',
+      ]);
+      expect(controller.discoveredFolders, 122);
+      final original = controller.smartAlbums.map((a) => a.key).toList();
+      supportsSearch = false;
+      lookups.clear();
+      await controller.load();
+      expect(controller.catalogueError, isNull);
+      expect(lookups, hasLength(122));
+      expect(controller.smartAlbums.map((a) => a.key), original);
+    },
+  );
+
+  test(
     'indexed discovery stops at a folder with media without listing its subfolders',
     () async {
       final visited = <String>[];

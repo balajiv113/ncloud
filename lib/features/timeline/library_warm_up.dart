@@ -143,13 +143,18 @@ class LibraryWarmUp {
       final listing = activeListing();
       final days = listing?.days;
       if (!current() || listing == null || status.error != null) return;
-      final catalogue = loadCatalogue().then<void>(
-        (_) {},
-        onError: (Object e) {
-          if (current()) {
-            status.notice = 'Albums could not be prepared. ${errorMessage(e)}';
-          }
-        },
+      // Album discovery continues behind the first screen. A deep folder tree
+      // is not a reason to keep the user waiting for the Photos timeline.
+      unawaited(
+        loadCatalogue().then<void>(
+          (_) {},
+          onError: (Object e) {
+            if (current()) {
+              status.notice =
+                  'Albums could not be prepared. ${errorMessage(e)}';
+            }
+          },
+        ),
       );
       final thumbnails = Future.wait([
         for (final file in items().where((f) => f.isMedia).take(60))
@@ -208,10 +213,7 @@ class LibraryWarmUp {
       step(0.85, 2);
       final left = deadline.difference(DateTime.now());
       if (left > Duration.zero) {
-        await Future.wait([
-          thumbnails,
-          catalogue,
-        ]).timeout(left, onTimeout: () => []);
+        await thumbnails.timeout(left, onTimeout: () => []);
       }
       if (current() && done == total) {
         progress = 1;

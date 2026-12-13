@@ -104,7 +104,63 @@ AppController _controller(_Backend backend) =>
 
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
+class _WideTree extends _Backend {
+  final slow = Completer<void>();
+  int active = 0, peak = 0;
+  @override
+  Future<FolderListing> listFolder(
+    Account account,
+    List<String> path, {
+    bool metadataOnly = false,
+    bool optional = false,
+  }) async {
+    if (path.length == 1) {
+      return FolderListing(
+        children: [for (var i = 0; i < 15; i++) ...root('Folder$i')],
+      );
+    }
+    active++;
+    if (active > peak) peak = active;
+    try {
+      if (path.last == 'Folder0') await slow.future;
+      await _flush();
+      return FolderListing(children: [_photo(path.last)]);
+    } finally {
+      active--;
+    }
+  }
+}
+
 void main() {
+  test(
+    'WebDAV first scan publishes cards before a slow sibling, with bounded concurrency',
+    () async {
+      final backend = _WideTree();
+      final c = _controller(backend);
+      addTearDown(c.dispose);
+      final visible = Completer<void>();
+      c.addListener(() {
+        if (c.smartAlbums.isNotEmpty && !visible.isCompleted) {
+          visible.complete();
+        }
+      });
+      final opening = c.select(Destination.albums);
+      try {
+        await visible.future.timeout(const Duration(seconds: 2));
+        expect(c.smartAlbums.first.name, isNot('Folder0'));
+        expect(c.discoveringAlbums, isTrue);
+        expect(backend.peak, inInclusiveRange(2, 4));
+      } finally {
+        backend.slow.complete();
+      }
+      await opening;
+      expect(c.smartAlbums.map((a) => a.name), [
+        for (var i = 0; i < 15; i++) 'Folder$i',
+      ]);
+      expect(c.discoveringAlbums, isFalse);
+    },
+  );
+
   test(
     'albums remain openable during authoritative fallback refresh',
     () async {
