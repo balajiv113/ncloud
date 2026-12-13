@@ -11,15 +11,19 @@ import '../backup/engine/phone_removal.dart';
 import '../backup/model/folder_pair.dart';
 import '../../shared/ui/folder_picker.dart';
 
-Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
+Future<bool> confirmDelete(
+  BuildContext context,
+  List<CloudFile> files, {
+  int skipped = 0,
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
           'Delete ${files.length == 1 ? files.single.name : '${files.length} items'}?',
         ),
-        content: const Text(
-          'This deletes the originals from your server, including folder contents. Phone originals are kept. Backup may upload them again. Recovery depends on your server’s trash settings.',
+        content: Text(
+          '${skipped == 0 ? '' : '$skipped protected ${skipped == 1 ? 'item will' : 'items will'} be skipped.\n\n'}This deletes the originals from your server, including folder contents. Phone originals are kept. Backup may upload them again. Recovery depends on your server’s trash settings.',
         ),
         actions: [
           TextButton(

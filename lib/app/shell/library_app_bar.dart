@@ -20,6 +20,8 @@ class LibraryAppBar extends StatelessWidget {
     required this.onViewOptions,
     required this.onSettings,
     this.backup,
+    this.onSelectAll,
+    this.allSelected = false,
   });
 
   /// Text shown when not searching: the selection count, a nested view's
@@ -41,11 +43,14 @@ class LibraryAppBar extends StatelessWidget {
   final VoidCallback onViewOptions;
   final VoidCallback onSettings;
   final Widget? backup;
+  final VoidCallback? onSelectAll;
+  final bool allSelected;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return SliverAppBar(
+      pinned: selecting,
       floating: true,
       snap: true,
       automaticallyImplyLeading: false,
@@ -58,7 +63,7 @@ class LibraryAppBar extends StatelessWidget {
             )
           : null,
       titleSpacing: 16,
-      title: searching
+      title: searching && !selecting
           ? TextField(
               controller: searchController,
               autofocus: true,
@@ -85,6 +90,12 @@ class LibraryAppBar extends StatelessWidget {
               ),
             ),
       actions: [
+        if (onSelectAll != null)
+          IconButton(
+            tooltip: allSelected ? 'Deselect all' : 'Select all',
+            icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+            onPressed: busy ? null : onSelectAll,
+          ),
         if (!selecting) ...[
           IconButton(
             tooltip: searching ? 'Close search' : 'Search loaded items',

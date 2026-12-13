@@ -132,6 +132,7 @@ class LibraryOperations {
   Future<bool> organize(
     List<CloudFile> files,
     String operation, {
+    void Function(CloudFile)? onDeleted,
     List<String>? destination,
     String? newName,
     bool favorite = true,
@@ -153,6 +154,7 @@ class LibraryOperations {
     completed = 0;
     total = files.length;
     onChanged();
+    final progress = Stopwatch()..start();
     Object? failure;
     try {
       await LibraryMutations(
@@ -162,12 +164,16 @@ class LibraryOperations {
         checkSession: checkSession,
         onCompleted: () {
           completed++;
-          onChanged();
+          if (completed == total || progress.elapsedMilliseconds >= 100) {
+            onChanged();
+            progress.reset();
+          }
         },
       ).run(
         files,
         operation,
         account: session,
+        onDeleted: onDeleted,
         destination: destination,
         newName: newName,
         favorite: favorite,

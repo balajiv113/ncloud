@@ -17,6 +17,85 @@ import 'app_test.dart' show MemoryStore;
 import 'nextcloud_client_test.dart' show account, multistatus, responseEntry;
 
 void main() {
+  testWidgets(
+    'folder select all skips protected files, continues after a lock and retries only the remaining item',
+    (tester) async {
+      final remaining = {'a.txt', 'b.txt', 'c.txt', 'protected.txt'};
+      final attempts = <String>[];
+      const root = '/nextcloud/remote.php/dav/files/alice/Trips';
+      final client = NextcloudClient(
+        transport: MockClient((request) async {
+          if (request.method == 'DELETE') {
+            final name = request.url.pathSegments.last;
+            expect(request.headers['If-Match'], '"etag-$name"');
+            attempts.add(name);
+            if (name == 'b.txt' && attempts.length == 2) {
+              return http.Response('', 423);
+            }
+            remaining.remove(name);
+            return http.Response('', 204);
+          }
+          if (request.method != 'PROPFIND') return http.Response('', 404);
+          return http.Response(
+            multistatus(
+              [
+                for (final name in remaining)
+                  responseEntry(
+                        href: '$root/$name',
+                        properties:
+                            '<d:getetag>"etag-$name"</d:getetag><oc:permissions>${name == 'protected.txt' ? 'R' : 'RD'}</oc:permissions>',
+                      )
+                      .replaceFirst('image/jpeg', 'text/plain')
+                      .replaceFirst('>42<', '>$name<'),
+              ].join(),
+            ),
+            207,
+          );
+        }),
+      );
+      final controller = AppController(store: MemoryStore(), client: client)
+        ..account = account
+        ..target = DriveTarget(['Trips']);
+      addTearDown(controller.dispose);
+      await controller.goTo(['Trips']);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => AppShell(controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Select all'));
+      expect(find.text('4 selected'), findsOneWidget);
+      await tap(find.byTooltip('Deselect all'));
+      await tester.longPress(find.byKey(const ValueKey('drive:Trips/a.txt')));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Select all'));
+      await tap(find.byTooltip('Delete selected'));
+      expect(find.text('Delete 3 items?'), findsOneWidget);
+      expect(find.textContaining('1 protected item'), findsOneWidget);
+      expect(attempts, isEmpty);
+      await tap(find.text('Delete from server'));
+      expect(attempts, ['a.txt', 'b.txt', 'c.txt']);
+      expect(controller.error, contains('b.txt'));
+      expect(find.text('2 selected'), findsOneWidget);
+      await tap(find.byTooltip('Delete selected'));
+      expect(find.text('Delete b.txt?'), findsOneWidget);
+      await tap(find.text('Delete from server'));
+      expect(attempts, ['a.txt', 'b.txt', 'c.txt', 'b.txt']);
+      expect(remaining, {'protected.txt'});
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final folderSnapshot in [true, false]) {
     test(
       'Drive rejects an out-of-scope ${folderSnapshot ? 'folder snapshot with matching etag' : 'hydrated browse listing'}',

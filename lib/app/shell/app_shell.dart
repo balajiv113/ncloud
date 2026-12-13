@@ -360,7 +360,7 @@ class _AppShellState extends State<AppShell>
   }
 
   void _toggle(CloudFile file) {
-    if (file.readOnly) return;
+    if (c.busy || file.readOnly) return;
     HapticFeedback.selectionClick();
     setState(() => _view.toggle(file));
   }
@@ -430,6 +430,20 @@ class _AppShellState extends State<AppShell>
       if (mounted) _prefetch();
     });
     final files = _albumHome ? <CloudFile>[] : _visible;
+    // Search can also show results outside the open folder. Never include
+    // those in a folder-wide action, even when the names match.
+    final folder = c.directory;
+    final selectable = _drive
+        ? files.where(
+            (f) =>
+                !f.readOnly &&
+                f.path.length == folder.length + 1 &&
+                pathStartsWith(f.path, folder),
+          )
+        : const <CloudFile>[];
+    final allSelected =
+        _view.selecting &&
+        selectable.every((f) => _view.selected.containsKey(f.key));
     final theme = Theme.of(context);
     final detail =
         (_albumHome && _view.albumsExpanded) ||
@@ -551,6 +565,15 @@ class _AppShellState extends State<AppShell>
                             ),
                             slivers: [
                               LibraryAppBar(
+                                allSelected: allSelected,
+                                onSelectAll: selectable.isEmpty
+                                    ? null
+                                    : () => setState(
+                                        () => _view.toggleAll(
+                                          selectable,
+                                          allSelected,
+                                        ),
+                                      ),
                                 backup:
                                     c.destination == Destination.timeline &&
                                         (Platform.isAndroid || Platform.isIOS)
@@ -943,15 +966,22 @@ class _AppShellState extends State<AppShell>
   );
 
   Future<void> _bulk(String operation) async {
+    final account = c.account;
+    bool hasParent(String key, Set<String> parents) {
+      if (parents.isEmpty) return false;
+      while (key.contains('/')) {
+        key = key.substring(0, key.lastIndexOf('/'));
+        if (parents.contains(key)) return true;
+      }
+      return false;
+    }
+
+    final directories = {
+      for (final f in _view.selected.values)
+        if (f.isDirectory) f.key,
+    };
     final files = _view.selected.values
-        .where(
-          (f) => !_view.selected.values.any(
-            (parent) =>
-                parent.isDirectory &&
-                parent.key != f.key &&
-                pathStartsWith(f.path, parent.path),
-          ),
-        )
+        .where((file) => !hasParent(file.key, directories))
         .toList();
     List<String>? destination;
     if (operation == 'album') {
@@ -979,17 +1009,56 @@ class _AppShellState extends State<AppShell>
       );
       return;
     }
-    if (operation == 'delete' && files.any((f) => f.canDelete == false)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Your server does not allow deleting some of these files.',
+    if (operation == 'delete') {
+      final allowed = files.where((f) => f.canDelete != false).toList();
+      if (allowed.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Your server does not allow deleting these items.'),
           ),
-        ),
+        );
+        return;
+      }
+      if (!await confirmDelete(
+            context,
+            allowed,
+            skipped: files.length - allowed.length,
+          ) ||
+          !mounted ||
+          !identical(account, c.account)) {
+        return;
+      }
+      final deleted = <String>{};
+      final removedFolders = <String>{};
+      await c.organize(
+        allowed,
+        operation,
+        onDeleted: (file) {
+          deleted.add(file.key);
+          if (file.isDirectory) removedFolders.add(file.key);
+        },
       );
+      if (mounted && identical(account, c.account)) {
+        // Don't leave a ghost selection when another client removed a file.
+        // A changed replacement must be reviewed and selected again.
+        final fresh = _drive && _view.query.isEmpty && !c.offline
+            ? {for (final item in c.items) item.key: item}
+            : null;
+        setState(
+          () => _view.selected.removeWhere((key, file) {
+            if (deleted.contains(key) || hasParent(key, removedFolders)) {
+              return true;
+            }
+            if (fresh == null) return false;
+            final current = fresh[key];
+            return current == null ||
+                current.id != file.id ||
+                current.etag != file.etag;
+          }),
+        );
+      }
       return;
     }
-    if (operation == 'delete' && !await confirmDelete(context, files)) return;
     await c.organize(files, operation, destination: destination);
     if (mounted) setState(() => _view.selected.clear());
   }

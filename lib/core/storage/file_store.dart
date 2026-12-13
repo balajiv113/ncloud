@@ -184,6 +184,13 @@ class FileStore {
     revision++;
   }
 
+  /// A regular file has no descendants. Avoid scanning the entire library
+  /// for every successful delete in a large selection.
+  void removeFile(CloudFile file) {
+    removeKeys([file.key]);
+    _detach(file.path);
+  }
+
   void removeTree(List<String> path) {
     final keys = _files.values
         .where((f) => pathStartsWith(f.path, path))

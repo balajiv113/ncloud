@@ -857,12 +857,14 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<bool> organize(
     List<CloudFile> files,
     String operation, {
+    void Function(CloudFile)? onDeleted,
     List<String>? destination,
     String? newName,
     bool favorite = true,
   }) => _ops.organize(
     files,
     operation,
+    onDeleted: onDeleted,
     destination: destination,
     newName: newName,
     favorite: favorite,

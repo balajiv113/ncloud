@@ -22,6 +22,7 @@ class LibraryMutations {
     List<CloudFile> files,
     String operation, {
     required Account? account,
+    void Function(CloudFile)? onDeleted,
     List<String>? destination,
     String? newName,
     bool favorite = true,
@@ -35,8 +36,42 @@ class LibraryMutations {
       resolved.add(await resolve(file));
       checkSession();
     }
-    for (final file in resolved) {
+    CloudException? firstFailure;
+    for (final (index, file) in resolved.indexed) {
       checkSession();
+      if (operation == 'delete') {
+        try {
+          if (file.readOnly || file.canDelete == false) {
+            throw const CloudException(
+              'The server does not allow deleting this item.',
+              statusCode: 403,
+            );
+          }
+          await client.delete(account, file);
+        } on CloudException catch (error) {
+          checkSession();
+          // Continue past item-specific failures. Stop on lost connectivity,
+          // authentication failures or throttling. Never bypass If-Match.
+          if (files.length == 1 ||
+              !const {403, 404, 409, 412, 423}.contains(error.statusCode)) {
+            rethrow;
+          }
+          firstFailure ??= CloudException(
+            '${file.name}: ${error.message}',
+            statusCode: error.statusCode,
+          );
+          continue;
+        }
+        checkSession();
+        if (file.isDirectory) {
+          store.removeTree(file.path);
+        } else {
+          store.removeFile(file);
+        }
+        onDeleted?.call(files[index]);
+        onCompleted();
+        continue;
+      }
       if (file.readOnly) {
         throw const CloudException(
           'This album item is view-only. Manage its original on your server.',
@@ -59,10 +94,6 @@ class LibraryMutations {
         }
         checkSession();
         store.moveTree(file.path, target, copy: operation == 'copy');
-      } else if (operation == 'delete') {
-        await client.delete(account, file);
-        checkSession();
-        store.removeTree(file.path);
       } else if (operation == 'favorite') {
         await client.setFavorite(account, file, favorite);
         checkSession();
@@ -72,5 +103,6 @@ class LibraryMutations {
       }
       onCompleted();
     }
+    if (firstFailure != null) throw firstFailure;
   }
 }

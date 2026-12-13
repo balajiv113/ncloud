@@ -5,6 +5,9 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as image;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/core/cloud/cloud_backend.dart' show CloudException;
+import 'package:ncloud/core/storage/file_store.dart';
+import 'package:ncloud/features/files/library_mutations.dart';
 import 'package:ncloud/features/backup/archive/export_metadata.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart'
     show BackupController;
@@ -17,7 +20,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'support/backup_fakes.dart';
 
 // Run only against a disposable Nextcloud fixture on loopback. Each run uses a
-// new folder so it never needs to delete or replace any server files.
+// new folder and only deletes test files created in that run.
 void main() {
   final password = Platform.environment['NCLOUD_JOURNEY_PASSWORD'];
   test(
@@ -43,6 +46,41 @@ void main() {
         wifiOnly: false,
       );
       await client.ensureFolder(account, pair.remote);
+      final disposable = [...pair.remote, 'delete-test'];
+      await client.ensureFolder(account, disposable);
+      for (final name in ['a.txt', 'b.txt', 'c.txt']) {
+        final bytes = utf8.encode(name);
+        await client.uploadNew(
+          account,
+          [...disposable, name],
+          Stream.value(bytes),
+          bytes.length,
+        );
+      }
+      final selection = (await client.listFolder(account, disposable)).children;
+      expect(selection.map((f) => f.name), ['a.txt', 'b.txt', 'c.txt']);
+      // Another client removed the middle selection after it was listed.
+      await client.delete(account, selection[1]);
+      var completed = 0;
+      final mutations = LibraryMutations(
+        client: client,
+        store: FileStore(),
+        resolve: (f) async => f,
+        checkSession: () {},
+        onCompleted: () => completed++,
+      );
+      await expectLater(
+        mutations.run(selection, 'delete', account: account),
+        throwsA(
+          isA<CloudException>().having(
+            (e) => e.statusCode,
+            'status',
+            anyOf(404, 412),
+          ),
+        ),
+      );
+      expect(completed, 2);
+      expect((await client.listFolder(account, disposable)).children, isEmpty);
       // Upload a photo today without setting mtime. The timeline should use
       // the date Nextcloud Photos extracted from the original EXIF instead.
       final old = image.Image(width: 19, height: 12);
