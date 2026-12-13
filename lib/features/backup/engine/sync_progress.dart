@@ -16,6 +16,7 @@ class SyncProgress {
   DateTime? lastChange;
   int retrying = 0;
   bool notificationsOff = false;
+  bool connectionFailed = false;
   void note(String message) {
     final now = lastChange = DateTime.now().toUtc();
     if (activity.length == 40) activity.removeAt(0);
@@ -186,6 +187,7 @@ class SyncProgress {
     activity.clear();
     retrying = 0;
     notificationsOff = false;
+    connectionFailed = false;
     lastChange = null;
     found = cloudChecked = toUpload = bytesTotal = transferred = bytesDone = 0;
     active.clear();
@@ -233,8 +235,8 @@ class ActiveFile {
 
   final String name;
 
-  /// Its size, or a negative number when the phone does not say.
-  final int size;
+  /// PhotoKit only provides the size once the original has been exported.
+  int size;
 
   /// Waiting for its turn until the copy starts.
   String step = wait;

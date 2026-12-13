@@ -74,7 +74,8 @@ class BackupNotifications {
             'detail': detail,
             'done': done,
             'total': total,
-          });
+          })
+          .timeout(const Duration(seconds: 3));
     } on Exception {
       // Permission may have changed since the service started.
     }

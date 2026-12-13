@@ -44,17 +44,10 @@ class BackupShortcut extends StatelessWidget {
         );
         final empty = sync.pairs.isEmpty;
         final offer = controller.offerBackup && empty && !problem;
-        final checking =
-            progress != null &&
-            (sync.activeId != null ? sync.phase : running?['phase']) ==
-                'Checking cloud copies';
-        final checked = sync.activeId != null
-            ? sync.progress.cloudChecked
-            : running?['cloudChecked'] as int? ?? 0;
         final (icon, title) = switch (progress) {
-          final p? when checking => (
+          final p? when p.cloudChecked != null => (
             Icons.cloud_sync_outlined,
-            'Checking ${formatCount(checked)} of ${formatCount(p.toUpload)}',
+            'Checking cloud copies · ${p.progressLine}',
           ),
           final p? => (
             Icons.cloud_upload_outlined,
@@ -82,6 +75,7 @@ class BackupShortcut extends StatelessWidget {
 
         if (compact) {
           return IconButton(
+            key: const ValueKey('backup-status'),
             tooltip: title,
             onPressed: open,
             icon: Stack(
@@ -93,9 +87,7 @@ class BackupShortcut extends StatelessWidget {
                     child: ExcludeSemantics(
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        value: checking && progress.toUpload > 0
-                            ? (checked / progress.toUpload).clamp(0, 1)
-                            : progress.fraction,
+                        value: progress.stageFraction,
                       ),
                     ),
                   ),
@@ -150,7 +142,7 @@ class BackupShortcut extends StatelessWidget {
                 ),
                 if (progress != null)
                   LinearProgressIndicator(
-                    value: progress.fraction,
+                    value: progress.stageFraction,
                     semanticsLabel: 'Backup progress',
                   ),
               ],

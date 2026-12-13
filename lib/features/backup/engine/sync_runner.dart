@@ -19,6 +19,7 @@ import 'backup_preview.dart';
 import 'file_mark.dart';
 import 'pair_policy.dart';
 import 'sync_errors.dart';
+import 'failure_policy.dart';
 import '../state/sync_journal.dart';
 import '../platform/sync_run_lock.dart';
 
@@ -181,6 +182,9 @@ class SyncRunner {
           ...progress.toJson(),
           'phase': 'Starting backup',
           'status': 'running',
+          'manual': !headless && pair.schedule == null,
+          'runRevision': pair.revision,
+          'pausedUntil': null,
           'started': DateTime.now().toUtc().toIso8601String(),
           'finished': null,
           'error': null,
@@ -227,6 +231,12 @@ class SyncRunner {
             prefetch: 3,
           ).run(session, pair);
         }
+        if (progress.connectionFailed) {
+          throw const CloudException(
+            'Connection interrupted. Completed transfers are saved.',
+            retryable: true,
+          );
+        }
         pair.lastRun = DateTime.now();
         await journal.completed(pair.id, pair.lastRun!);
         progress.phase = progress.problems == 0
@@ -242,6 +252,10 @@ class SyncRunner {
         final described = describeSyncError(e, phase: progress.phase);
         errorCode = e is CloudException && e.statusCode == 401
             ? 'reconnect'
+            : e is WifiUnavailable
+            ? 'wifi'
+            : classifyFailure(e) == FailureKind.transient
+            ? 'network'
             : described.code;
         error = described.message;
         progress.phase = 'Needs attention';
@@ -349,6 +363,11 @@ class SyncRunner {
           ? 'partial'
           : 'success',
       'phase': progress.phase,
+      if (_stop && !headless && foreground() && pair.schedule != null)
+        'pausedUntil': pair.schedule!
+            .next(DateTime.now())
+            .toUtc()
+            .toIso8601String(),
       'error': error,
       'errorCode': errorCode,
       'firstFailure': firstFailure,

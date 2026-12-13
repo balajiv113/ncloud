@@ -26,6 +26,7 @@ import '../features/map/photo_map_session.dart';
 import '../features/viewer/live_photo_clips.dart';
 import 'browse_target.dart';
 import 'library_browser.dart';
+import 'library_preferences.dart';
 import '../core/cached_resource.dart';
 import '../core/thumbnails/thumbnail_prefetcher.dart';
 import '../core/thumbnails/thumbnail_repository.dart';
@@ -76,6 +77,7 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Optional persistent cache; tests run purely in memory without it.
   final LocalCache? cache;
+  late final preferences = LibraryPreferences(cache);
 
   /// The device's photo library and backup engine.
   late final DeviceServices _services;
@@ -84,6 +86,7 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// The backup engine for this device.
   BackupController get backup => _services.backup;
+  BackupController? get activeBackup => _services.createdBackup;
 
   /// The phone's photos that the cloud does not have, shown in the Timeline.
   PhoneTimeline get phone => _services.phone;
@@ -347,7 +350,12 @@ class AppController extends ChangeNotifier implements StatusSink {
     enabled: () => cache != null && pathlessTimeline && !_disposed,
     active: () =>
         !_disposed && _browsingActive && destination == Destination.timeline,
-    idle: () => !(busy || loading || loadingMore || fetchingDays),
+    idle: () =>
+        !(busy ||
+            loading ||
+            loadingMore ||
+            fetchingDays ||
+            _services.createdBackup?.busy == true),
     fetch: (file) => preview(file),
     onFailure: () {
       const message = 'Some previews could not be cached. Tap them to retry.';
@@ -362,12 +370,16 @@ class AppController extends ChangeNotifier implements StatusSink {
   bool _browsingActive = true;
 
   void setBrowsingActive(bool active) {
+    final returning = active && !_browsingActive;
     _browsingActive = active;
     if (active) _session.wake();
     if (!active) {
       _prefetch.pause();
       _thumbnails.pause();
     } else {
+      if (returning && offline && connected && !busy && !loading) {
+        unawaited(load());
+      }
       _prefetch.schedule();
       _browser.resumeDayRequests();
     }
@@ -406,6 +418,7 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   bool get connected => account != null;
   bool get needsReconnect => _browser.needsReconnect;
+  bool get offline => _browser.offline;
   bool offerBackup = false;
   void dismissBackupOffer() {
     if (!offerBackup) return;
@@ -419,13 +432,15 @@ class AppController extends ChangeNotifier implements StatusSink {
     final restored = await _session.restore();
     if (!restored.current) return;
     if (restored.account != null) account = restored.account;
+    if (account case final saved?) await preferences.restore(saved);
+    if (_disposed) return;
     if (!connected) starting = false;
     notifyListeners();
     if (connected) {
       setSyncForeground(true);
       unawaited(refreshPhone(force: true));
       try {
-        await cache?.readOfflineListing(_browser.offlineListingKey);
+        await _readOffline();
       } catch (e) {
         notice = 'Could not restore saved offline files. ${errorMessage(e)}';
       }
@@ -472,6 +487,7 @@ class AppController extends ChangeNotifier implements StatusSink {
           ? result
           : result.withPhotoRoot(current.photoRoot!);
       await store.write(updated.encode());
+      if (_disposed) return;
       account = updated;
       _browser.needsReconnect = false;
       notice = null;
@@ -480,6 +496,9 @@ class AppController extends ChangeNotifier implements StatusSink {
       return;
     }
     await store.write(result.encode());
+    if (_disposed) return;
+    await preferences.restore(result);
+    if (_disposed) return;
     account = result;
     offerBackup = true;
     setSyncForeground(true);
@@ -565,6 +584,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       _covers.clear();
       warmUp.cancel();
       account = null;
+      preferences.reset();
       offerBackup = false;
       Diagnostics.session.clear();
       _browser.reset();
@@ -572,6 +592,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       _shared.reset();
       _people.reset();
       _serverSearchRun++;
+      _offlineFiles.clear();
       serverSearchResults = const [];
       serverSearchError = null;
       serverSearching = false;
@@ -695,6 +716,40 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> openCloudAlbum(CloudAlbum album) =>
       open(ServerAlbumTarget(album));
 
+  bool get canEditAlbums => client is CloudAlbumWriter && connected;
+
+  Future<void> saveToAlbum({
+    String? name,
+    CloudAlbum? album,
+    List<CloudFile> files = const [],
+  }) async {
+    final owner = account;
+    final writer = client;
+    if (owner == null ||
+        writer is! CloudAlbumWriter ||
+        busy ||
+        (album == null && name == null)) {
+      throw const CloudException('Albums are not available right now.');
+    }
+    busy = true;
+    notifyListeners();
+    try {
+      final albums = writer as CloudAlbumWriter;
+      final selected = album ?? await albums.createAlbum(owner, name!.trim());
+      for (final file in files) {
+        if (_disposed || !identical(account, owner)) return;
+        await albums.addToAlbum(owner, selected, await resolve(file));
+      }
+      if (!_disposed && identical(account, owner)) {
+        await _albums.load(refresh: true);
+        if (files.isEmpty) await openCloudAlbum(selected);
+      }
+    } finally {
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> openSharedAlbum(List<String> path) =>
       open(SharedFolderTarget(path));
 
@@ -816,6 +871,16 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> restore(TrashEntry entry) => _ops.restore(entry);
   Future<void> favorite(CloudFile file) => _ops.favorite(file);
   Future<void> createFolder(String name) => _ops.createFolder(name);
+  Future<void> uploadQueue(List<UploadSource> files) => _ops.uploadQueue(files);
+  String? get uploading => _ops.uploading;
+  bool get stoppingUploads => _ops.stopUploads;
+  double get uploadProgress =>
+      _ops.total == 0 ? 0 : (_ops.completed + _ops.fileProgress) / _ops.total;
+  void stopUploads() {
+    _ops.stopUploads = true;
+    notifyListeners();
+  }
+
   Future<void> upload(String name, Stream<List<int>> bytes, int size) =>
       _ops.upload(name, bytes, size);
 
@@ -884,7 +949,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (cache == null || session == null) return null;
     if (file.pending) {
       // Never block a tile on a path lookup; unresolved items have no copy.
-      final known = _fileResolver.cached(file);
+      final known = _fileResolver.cached(file) ?? _savedVersion(file);
       if (known == null) return null;
       file = known;
     }
@@ -929,8 +994,36 @@ class AppController extends ChangeNotifier implements StatusSink {
   }
 
   /// Explicitly saved original, outside the bounded browsing cache.
-  Future<File> saveOffline(CloudFile file) =>
-      _ops.download(file, offline: true);
+  final _offlineFiles = <String, CloudFile>{};
+  Future<void> _readOffline() async {
+    final current = account;
+    final files = await cache?.readOfflineListing(_browser.offlineListingKey);
+    if (_disposed || current != account || files == null) return;
+    _offlineFiles
+      ..clear()
+      ..addEntries(files.map((f) => MapEntry(f.id ?? f.key, f)));
+  }
+
+  CloudFile? _savedVersion(CloudFile file) {
+    final saved = _offlineFiles[file.id ?? file.key];
+    if (saved == null || saved.size != file.size || saved.etag != file.etag) {
+      return null;
+    }
+    if (saved.etag == null &&
+        (file.pending || file.modified != saved.modified)) {
+      return null;
+    }
+    return saved;
+  }
+
+  bool savedOffline(CloudFile file) => _savedVersion(file) != null;
+
+  Future<File> saveOffline(CloudFile file) async {
+    final result = await _ops.download(file, offline: true);
+    await _readOffline();
+    if (!_disposed) notifyListeners();
+    return result;
+  }
 
   Future<int> cacheSize() async => await cache?.size() ?? 0;
   Future<int> downloadSize() async => await cache?.downloadSize() ?? 0;
@@ -970,6 +1063,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     _prefetch.clear();
     _browser.cancelLoads();
     _session.invalidate();
+    preferences.dispose();
     client.close();
     unawaited(cache?.close());
     super.dispose();

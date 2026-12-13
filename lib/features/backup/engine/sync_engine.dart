@@ -22,6 +22,11 @@ export 'sync_progress.dart';
 /// pauses or the app leaves the foreground.
 class SyncStopped implements Exception {}
 
+class WifiUnavailable extends FormatException {
+  const WifiUnavailable()
+    : super('Waiting for Wi-Fi. Backup will retry when the app is open.');
+}
+
 /// The most device files one pair may hold. It bounds memory, not time.
 const _maxEntries = 300000;
 const _maxDepth = 64;
@@ -208,7 +213,7 @@ class SyncEngine {
       ..alreadyBackedUp = plan.alreadyBackedUp
       ..blocked = plan.blocked.length
       ..toUpload = todo.length
-      ..bytesTotal = _bytes(todo);
+      ..bytesTotal = todo.any((item) => item.entry.size < 0) ? 0 : _bytes(todo);
     _status('Preparing the destination');
     await _ensureCloudRoot(session, pair);
     if (todo.isNotEmpty) {
@@ -228,7 +233,7 @@ class SyncEngine {
       return;
     }
     if (!(await access.conditions()).wifi) {
-      throw const FormatException('Waiting for Wi-Fi. Connect and retry.');
+      throw const WifiUnavailable();
     }
     _networkChecked = now;
   }
@@ -307,7 +312,9 @@ class SyncEngine {
         final failure = failures[item.key];
         if (failure != null) {
           item.hadFailure = true;
-          if (failure.version == version && failure.attempts >= _maxAttempts) {
+          if (failure.code != 'network' &&
+              failure.version == version &&
+              failure.attempts >= _maxAttempts) {
             blocked.add(item);
             continue;
           }
@@ -591,6 +598,8 @@ class _Uploader {
         return;
       } on SyncStopped {
         rethrow;
+      } on WifiUnavailable {
+        rethrow;
       } on Object catch (error) {
         final kind = classifyFailure(error);
         if (kind == FailureKind.fatal) rethrow;
@@ -642,7 +651,16 @@ class _Uploader {
     int attempts, {
     required bool connection,
   }) async {
-    final failure = describeFileFailure(item.path, error, attempts: attempts);
+    final failure = connection
+        ? FileFailure(
+            path: item.path,
+            message:
+                'The connection was interrupted. The file will be retried.',
+            attempts: attempts,
+            code: 'network',
+          )
+        : describeFileFailure(item.path, error, attempts: attempts);
+    if (connection) _progress.connectionFailed = true;
     _progress.failed++;
     await _journal.recordFailure(pair.id, failure, item.entry.version);
     if (_breaker.failed(failure.message, connection: connection)) {
@@ -706,6 +724,7 @@ class _Uploader {
       active.copied = file.size > 0 ? file.size : active.copied;
       engine.check(pair);
       final size = await copy.length();
+      active.size = size;
       if (file.size >= 0 && size != file.size) {
         throw const FormatException(
           'The source changed while preparing it. Run again.',
@@ -1029,7 +1048,9 @@ class _Uploader {
         await _record(
           item,
           sameNamed.path.sublist(pair.cloudRoot.length),
-          '${here.etag}|${here.size}',
+          // A metadata shortcut is not proof for later phone deletion. Keep
+          // the weaker assurance even if the user later turns the option off.
+          'metadata:${here.etag}|${here.size}',
           fingerprint,
           size,
         );
@@ -1139,6 +1160,7 @@ class _Uploader {
       lane.copies.release();
     }
     final size = await copy.length();
+    active.size = size;
     if (expected >= 0 && size != expected) {
       throw const FormatException('Source changed during comparison.');
     }

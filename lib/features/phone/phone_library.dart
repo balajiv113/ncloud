@@ -25,7 +25,10 @@ class PhoneLibrary {
       for (final pair in await _pairs()) ...await _marks(pair),
     ];
     final states = PhoneStates(marks);
-    return [for (final photo in photos) PhoneEntry(photo, states.of(photo))]
-      ..sort((a, b) => b.photo.taken.compareTo(a.photo.taken));
+    final seen = <String>{};
+    return [
+      for (final photo in photos)
+        if (seen.add(photo.id)) PhoneEntry(photo, states.of(photo)),
+    ]..sort((a, b) => b.photo.taken.compareTo(a.photo.taken));
   }
 }

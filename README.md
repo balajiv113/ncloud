@@ -16,10 +16,10 @@ no account to create with us, and no telemetry.
 
 - **Photos:** photos and videos by date, with fast scrubbing and memory cards
   for past years (via the Memories app, when installed).
-- **Albums:** server albums, smart albums, and the photos on your phone that are
-  not backed up yet.
-- **Drive:** browse, upload, rename, move, copy, and delete files, with
-  permissions respected from the server.
+- **Albums:** create Nextcloud albums, add existing originals without uploading
+  them again, choose local covers and see phone albums awaiting backup.
+- **Drive:** choose list or grid, navigate folders and manage a multi-file
+  upload queue. Stop after the current file without losing finished uploads.
 - **Map:** photos with location data, using OpenStreetMap tiles on request.
 - **People:** face groups from Memories' Recognize app.
 - **Sharing:** public links and user shares.
@@ -43,6 +43,8 @@ sign in to Nextcloud to continue. The app never picks a different saved account.
    create an app password in Nextcloud under Personal settings → Security.
    Do not enter your main password.
 
+To renew an expired login, use **Settings → Reconnect** with the same server
+and user. This keeps backup rules, history, your photo source and offline files.
 To change servers, use **Settings → Sign out**. This clears local credentials,
 backup rules for the signed-in account and cached files. Server files and
 original phone photos are unaffected.
@@ -55,9 +57,23 @@ original phone photos are unaffected.
 4. Tap **Save** to preview the first backup. Choose **Start backup** to start now
    or **Not now** to leave the saved rule and its schedule in place.
 
-Open the status row on Photos for progress, pause and retry controls. After
+Tap the cloud icon on Photos for progress, pause and retry controls. Open
+**View activity** on a backup to inspect the current files and recent runs. After
 sign-in, allow photo access to see local photos alongside your library by
 default. You can turn this off in **Settings → Photos on this phone**.
+
+## Browsing and cleanup
+
+- Swipe between phone and server items in date order. Swipe up for details or
+  down to close the viewer when the photo is not zoomed in.
+- Use **Settings → Offline files** to access downloaded originals. Clearing
+  previews keeps these files and your view preferences.
+- **Free up space** checks the selected album against Nextcloud before showing
+  candidates and again before each system confirmation. Review the files first.
+  The displayed size is an estimate, not a guarantee of immediately freed space.
+  Removing an item from iOS Photos also affects devices using iCloud Photos.
+
+See the [revamp walkthrough and validation matrix](docs/REVAMP_VALIDATION.md).
 
 ## Build from source
 

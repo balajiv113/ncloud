@@ -20,6 +20,7 @@ class DriveView extends StatelessWidget {
       slivers: [
         if (c.directory.isNotEmpty) SliverToBoxAdapter(child: _breadcrumbs()),
         DriveList(
+          grid: c.preferences.driveGrid,
           files: files,
           controller: c,
           selected: view.selected.keys.toSet(),

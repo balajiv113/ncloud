@@ -104,6 +104,79 @@ class BackupController extends ChangeNotifier {
   String? _owner;
   int _sessionGeneration = 0;
   Timer? _albumTimer;
+  Timer? _retryTimer;
+  int _networkAttempts = 0;
+
+  bool waitingToRetry(FolderPair pair) {
+    final state = results[pair.id];
+    return state?['manual'] == true &&
+        state?['runRevision'] == pair.revision &&
+        state?['cancel'] != true &&
+        (state?['status'] == 'interrupted' ||
+            (state?['status'] == 'error' &&
+                const {'network', 'wifi'}.contains(state?['errorCode'])));
+  }
+
+  void _scheduleRecovery() {
+    if (_disposed ||
+        !_foreground ||
+        _retryTimer != null ||
+        !pairs.any(waitingToRetry)) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    final delay = Duration(
+      seconds: [10, 30, 60, 120][_networkAttempts.clamp(0, 3)],
+    );
+    _retryTimer = Timer(delay, () async {
+      _retryTimer = null;
+      if (_disposed || !_foreground || generation != _sessionGeneration) return;
+      try {
+        for (final pair in List.of(pairs)) {
+          if (busy ||
+              _disposed ||
+              !_foreground ||
+              generation != _sessionGeneration) {
+            break;
+          }
+          if (!waitingToRetry(pair)) continue;
+          if (pair.wifiOnly && !(await access.conditions()).wifi) continue;
+          if (!waitingToRetry(pair) ||
+              !pairs.contains(pair) ||
+              _disposed ||
+              !_foreground ||
+              generation != _sessionGeneration ||
+              busy) {
+            continue;
+          }
+          _networkAttempts++;
+          await run(pair);
+        }
+      } on Object catch (e) {
+        if (!_disposed && generation == _sessionGeneration) {
+          error = describeSyncError(e, phase: 'resuming backup').message;
+          _notify();
+        }
+      } finally {
+        _scheduleRecovery();
+      }
+    });
+  }
+
+  Future<void> cancelRecovery(FolderPair pair) async {
+    if (!waitingToRetry(pair)) return;
+    if (statusPairId == pair.id) error = null;
+    final changes = {
+      'status': 'paused',
+      'error': null,
+      'errorCode': null,
+      'cancel': true,
+    };
+    results[pair.id]?.addAll(changes);
+    _notify();
+    await journal.writeState(pair.id, changes);
+  }
+
   Future<void>? _automaticTask;
   Future<void>? _batch;
   bool _stopBatch = false;
@@ -191,6 +264,10 @@ class BackupController extends ChangeNotifier {
           ? (await journal.state(SyncJournal.iosAlbumService))['error']
                 as String?
           : null;
+      if (results.values.any((s) => s['status'] == 'running')) {
+        await refreshResults();
+      }
+      _scheduleRecovery();
       if (ios && _foreground) {
         _albumTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
           unawaited(checkAutomaticAlbums());
@@ -369,6 +446,8 @@ class BackupController extends ChangeNotifier {
   void setForeground(bool value) {
     _foreground = value;
     if (!value) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
       _albumTimer?.cancel();
       _albumTimer = null;
       if (_runner?.backgroundRequested != true) {
@@ -381,6 +460,7 @@ class BackupController extends ChangeNotifier {
         _stopBatch = true;
       }
     } else {
+      _scheduleRecovery();
       unawaited(_resumeOrRefresh());
       if (ios) {
         _albumTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
@@ -523,6 +603,7 @@ class BackupController extends ChangeNotifier {
     await pause();
     await _batch;
     for (final pair in List.of(pairs)) {
+      if (waitingToRetry(pair)) await cancelRecovery(pair);
       if (results[pair.id]?['status'] == 'running') {
         await pauseScheduled(pair);
       }
@@ -535,7 +616,13 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> pauseScheduled(FolderPair pair) async {
-    await journal.writeState(pair.id, {'cancel': true});
+    await journal.writeState(pair.id, {
+      'cancel': true,
+      'pausedUntil': pair.schedule
+          ?.next(DateTime.now())
+          .toUtc()
+          .toIso8601String(),
+    });
     await refreshResults();
   }
 
@@ -556,12 +643,16 @@ class BackupController extends ChangeNotifier {
             activeId != pair.id &&
             await runLock.acquire(pair.account)) {
           try {
-            await journal.writeState(pair.id, {
-              'status': 'interrupted',
-              'error':
-                  'The previous backup was interrupted. Completed transfers are saved.',
-            });
             state = await journal.state(pair.id);
+            // The worker may have finished between the first read and the lock.
+            if (state['status'] == 'running') {
+              await journal.writeState(pair.id, {
+                'status': 'interrupted',
+                'error':
+                    'The previous backup was interrupted. Completed transfers are saved.',
+              });
+              state = await journal.state(pair.id);
+            }
           } finally {
             await runLock.release(pair.account);
           }
@@ -572,7 +663,7 @@ class BackupController extends ChangeNotifier {
             pair.account != _accountKey) {
           return;
         }
-        results[pair.id] = state;
+        if (activeId != pair.id) results[pair.id] = state;
         pair.lastRun = saved?.lastRun;
       }
       _notify();
@@ -587,6 +678,9 @@ class BackupController extends ChangeNotifier {
   Future<void> disconnect() async {
     if (_disposed) return;
     _foreground = false;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _networkAttempts = 0;
     _albumTimer?.cancel();
     _albumTimer = null;
     _sessionGeneration++;
@@ -690,6 +784,56 @@ class BackupController extends ChangeNotifier {
   bool canRemoveFromPhone(FolderPair pair) =>
       pair.folder.kind != DeviceSourceKind.folder && access is RemovableAccess;
 
+  /// No filename-only links. A cloud asset can offer device removal only
+  /// when its receipt, current source and destination all still agree.
+  Future<({FolderPair pair, RemovalPlan plan})?> deviceCopy(
+    CloudFile file,
+  ) async {
+    if (busy ||
+        !loaded ||
+        file.readOnly ||
+        !file.isMedia ||
+        file.pending ||
+        file.isLive) {
+      return null;
+    }
+    final candidates = pairs
+        .where(
+          (p) =>
+              canRemoveFromPhone(p) && pathStartsWith(file.path, p.cloudRoot),
+        )
+        .toList();
+    if (candidates.length != 1) return null;
+    final pair = candidates.single;
+    final receipt = await journal.uniqueSource(
+      pair.id,
+      file.path.sublist(pair.cloudRoot.length),
+    );
+    if (receipt == null || receipt.path.isEmpty) return null;
+    final parent = receipt.path.sublist(0, receipt.path.length - 1);
+    final entries = await access.list(pair.folder.token, parent);
+    final entry = entries
+        .where((e) => !e.directory && e.name == receipt.path.last)
+        .singleOrNull;
+    if (entry == null ||
+        entry.id == null ||
+        entries.where((e) => e.id == entry.id).length != 1) {
+      return null;
+    }
+    final plan = await verify(
+      client: client,
+      journal: journal,
+      session: _sessionFor(pair),
+      pair: pair,
+      target: RemovalTarget(pair.name, parent, 1, entry.size),
+      files: [(path: receipt.path, entry: entry)],
+    );
+    if (plan.removable.length != 1 || busy || !pairs.contains(pair)) {
+      return null;
+    }
+    return (pair: pair, plan: plan);
+  }
+
   /// The signed-in account with [key], for a rule whose files come from it.
   Account? _signedInAccountFor(String key) => _signedInFor(key);
 
@@ -736,7 +880,7 @@ class BackupController extends ChangeNotifier {
     RemovalPlan plan, {
     void Function(int removed, int total)? onProgress,
     bool Function()? shouldStop,
-  }) {
+  }) async {
     if (busy) {
       throw StateError('Wait for the backup to finish before removing files.');
     }
@@ -744,17 +888,31 @@ class BackupController extends ChangeNotifier {
     if (remover is! RemovableAccess) {
       throw UnsupportedError('Removing files is not available here.');
     }
-    return removeFromPhone(
-      client: client,
-      access: access,
-      remover: remover as RemovableAccess,
-      journal: journal,
-      session: _sessionFor(pair),
-      pair: pair,
-      plan: plan,
-      onProgress: onProgress,
-      shouldStop: shouldStop,
-    );
+    final generation = _sessionGeneration;
+    if (!pairs.contains(pair) || !await runLock.acquire(pair.account)) {
+      throw StateError(
+        'Wait for the backup to finish and check the files again.',
+      );
+    }
+    try {
+      return await removeFromPhone(
+        client: client,
+        access: access,
+        remover: remover as RemovableAccess,
+        journal: journal,
+        session: _sessionFor(pair),
+        pair: pair,
+        plan: plan,
+        onProgress: onProgress,
+        shouldStop: () =>
+            _disposed ||
+            generation != _sessionGeneration ||
+            pair.account != _accountKey ||
+            (shouldStop?.call() ?? false),
+      );
+    } finally {
+      await runLock.release(pair.account);
+    }
   }
 
   /// The files of [pair] that could not be backed up, with the reasons.
@@ -818,6 +976,8 @@ class BackupController extends ChangeNotifier {
       _runner = null;
       activeId = null;
       _running = null;
+      if (results[pair.id]?['status'] == 'success') _networkAttempts = 0;
+      _scheduleRecovery();
       finished.complete();
       _notify();
       if (!_disposed) {
@@ -832,6 +992,7 @@ class BackupController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _retryTimer?.cancel();
     _runner?.requestStop();
     _stopBatch = true;
     _albumTimer?.cancel();

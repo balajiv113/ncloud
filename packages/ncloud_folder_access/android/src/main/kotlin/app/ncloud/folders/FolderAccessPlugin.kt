@@ -392,7 +392,8 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
             if (relative) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA,
             // The day it was taken is only recorded from Android 10; before that the
             // modified date stands in, which is what the next line falls back to too.
-            if (relative) MediaStore.MediaColumns.DATE_TAKEN else MediaStore.MediaColumns.DATE_MODIFIED)
+            if (relative) MediaStore.MediaColumns.DATE_TAKEN else MediaStore.MediaColumns.DATE_MODIFIED) +
+            (if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaStore.MediaColumns.IS_FAVORITE) else emptyArray<String>())
         val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
         val arguments = arrayOf(
             MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
@@ -431,6 +432,7 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
                 items.add(mapOf(
                     "id" to "$kind:${it.getLong(0)}", "name" to name, "size" to size,
                     "modified" to modified, "taken" to (if (taken > 0) taken else modified),
+                    "favorite" to (if (Build.VERSION.SDK_INT >= 30) it.getInt(8) != 0 else null),
                     "contentType" to (it.getString(3) ?: ""), "folder" to folder))
             }
         }

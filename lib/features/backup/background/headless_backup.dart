@@ -110,9 +110,9 @@ class ScheduledBackupRunner implements HeadlessBackupRunner {
       }
       // A change-triggered run is not tied to the daily time, and does not use
       // up that day's occurrence.
-      final slot = onChange
-          ? null
-          : pair.dueSlot(await journal.state(pairId), clock());
+      final previous = await journal.state(pairId);
+      if (pair.pausedAt(previous, clock())) return true;
+      final slot = onChange ? null : pair.dueSlot(previous, clock());
       if (!onChange && slot == null) return true;
       _pairId = pairId;
       final runner = _runner = SyncRunner(

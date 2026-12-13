@@ -290,6 +290,20 @@ abstract interface class CloudChecksums {
   Future<ChecksumListing> checksumListing(Account account, List<String> path);
 }
 
+/// An authenticated storage check. Servers with unlimited or undisclosed
+/// quotas may still report usage without a limit.
+typedef StorageUsage = ({int? used, int? total});
+
+abstract interface class CloudStorageInfo {
+  Future<StorageUsage> storageUsage(Account account);
+}
+
+/// Album membership references existing originals on the server.
+abstract interface class CloudAlbumWriter {
+  Future<CloudAlbum> createAlbum(Account account, String name);
+  Future<void> addToAlbum(Account account, CloudAlbum album, CloudFile file);
+}
+
 abstract interface class CloudBackend {
   void close();
 

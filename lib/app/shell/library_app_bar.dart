@@ -51,6 +51,7 @@ class LibraryAppBar extends StatelessWidget {
       automaticallyImplyLeading: false,
       leading: showBack
           ? IconButton(
+              key: const ValueKey('library-back'),
               tooltip: selecting ? 'Cancel selection' : 'Back',
               onPressed: busy ? null : onBack,
               icon: Icon(selecting ? Icons.close : Icons.arrow_back),
@@ -91,6 +92,7 @@ class LibraryAppBar extends StatelessWidget {
             onPressed: onToggleSearch,
           ),
           IconButton(
+            key: const ValueKey('view-options'),
             tooltip: 'View options',
             onPressed: onViewOptions,
             icon: const Icon(Icons.tune_rounded),
@@ -98,6 +100,7 @@ class LibraryAppBar extends StatelessWidget {
           if (!searching && backup != null) backup!,
           if (showSettings && !searching)
             IconButton(
+              key: const ValueKey('settings'),
               tooltip: 'Settings',
               onPressed: onSettings,
               icon: CircleAvatar(

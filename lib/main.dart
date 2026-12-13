@@ -56,27 +56,31 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'nCloud',
-    debugShowCheckedModeBanner: false,
-    theme: _theme(Brightness.light),
-    darkTheme: _theme(Brightness.dark),
-    home: ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) {
-        if (widget.controller.starting) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        if (!widget.controller.connected) {
-          return LoginScreen(controller: widget.controller);
-        }
-        if (widget.controller.warmUp.warming) {
-          return WarmStartScreen(controller: widget.controller);
-        }
-        return AppShell(controller: widget.controller);
-      },
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller.preferences,
+    builder: (context, _) => MaterialApp(
+      themeMode: widget.controller.preferences.theme,
+      title: 'nCloud',
+      debugShowCheckedModeBanner: false,
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      home: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) {
+          if (widget.controller.starting) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (!widget.controller.connected) {
+            return LoginScreen(controller: widget.controller);
+          }
+          if (widget.controller.warmUp.warming) {
+            return WarmStartScreen(controller: widget.controller);
+          }
+          return AppShell(controller: widget.controller);
+        },
+      ),
     ),
   );
 }

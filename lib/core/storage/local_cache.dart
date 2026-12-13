@@ -107,6 +107,31 @@ class LocalCache {
     return destination;
   }
 
+  // Preferences survive clearing previews and are removed on sign-out.
+  Future<Map<String, dynamic>?> readPreferences(String key) async {
+    try {
+      final file = File('${(await _downloads).path}/preferences-$key.json');
+      if (!await file.exists()) return null;
+      final data = jsonDecode(await file.readAsString());
+      return data is Map<String, dynamic> ? data : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> writePreferences(String key, Map<String, Object> data) =>
+      _serialized(() async {
+        try {
+          final path = '${(await _downloads).path}/preferences-$key.json';
+          final temporary = await File(
+            '$path.tmp',
+          ).writeAsString(jsonEncode(data));
+          await temporary.rename(path);
+        } on Exception catch (e) {
+          _reportWriteError(cacheFailureMessage('save preferences', e));
+        }
+      });
+
   Future<T> _serialized<T>(Future<T> Function() operation) {
     final next = _writes.then((_) => operation());
     _writes = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});

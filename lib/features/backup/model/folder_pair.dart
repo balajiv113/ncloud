@@ -68,6 +68,7 @@ class FolderPair {
   /// this version of the pair, or null. [state] is the pair's journal state,
   /// which records the last occurrence handled and the revision it ran under.
   String? dueSlot(Map<String, dynamic> state, DateTime now) {
+    if (pausedAt(state, now)) return null;
     final schedule = this.schedule;
     final slot = schedule?.dueSlot(now);
     if (schedule == null || slot == null) return null;
@@ -75,6 +76,13 @@ class FolderPair {
         state['revision'] == revision &&
         schedule.handled(slot, state['slot'] as String?);
     return handled ? null : slot;
+  }
+
+  bool pausedAt(Map<String, dynamic> state, DateTime now) {
+    final until = DateTime.tryParse('${state['pausedUntil']}');
+    return state['runRevision'] == revision &&
+        until != null &&
+        now.isBefore(until);
   }
 
   Map<String, Object?> toJson() => {

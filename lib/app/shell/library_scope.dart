@@ -49,8 +49,12 @@ class LibraryScope {
         ? 'Your loaded items are kept. Pull to refresh and retry.'
         : c.hasMore
         ? 'More dates are available. Scroll to continue browsing.'
-        : c.phoneView.files.isEmpty && c.target is! TimelineTarget
-        ? 'Everything in this album is backed up.'
+        : view.query.isNotEmpty || view.filter != MediaFilter.all
+        ? 'Try another search or view option.'
+        : c.destination == Destination.drive
+        ? 'Use Add files to upload a file or create a folder.'
+        : c.destination == Destination.favorites
+        ? 'Mark a photo or file as a favorite to see it here.'
         : c.destination == Destination.offline
         ? 'Save originals from a file menu or video player to access them offline.'
         : c.destination == Destination.sharedFolder
@@ -59,8 +63,10 @@ class LibraryScope {
         ? 'This group has no photos here. Refresh People to check for changes.'
         : c.activeMapBounds != null
         ? 'No photos with saved coordinates in this area. Try a wider map view.'
-        : view.query.isNotEmpty || view.filter != MediaFilter.all
-        ? 'Try another search or view option.'
+        : c.target is PhoneAlbumTarget
+        ? 'No local photos left to show in this album.'
+        : c.activeCloudAlbum != null
+        ? 'Choose a photo in your library, then use Add to album.'
         : 'Your photos will appear here as they are added.';
   }
 }

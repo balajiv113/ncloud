@@ -78,6 +78,36 @@ class LibraryBrowser {
   /// True while showing locally cached results that are being refreshed.
   bool refreshing = false;
   bool needsReconnect = false;
+  bool offline = false;
+  Timer? _retry;
+  int _attempt = 0;
+
+  void _connectionFailure(Object error) {
+    needsReconnect = error is CloudException && error.statusCode == 401;
+    offline =
+        error is SocketException ||
+        error is TimeoutException ||
+        (error is CloudException && error.retryable && error.statusCode != 507);
+    if (!offline || _retry != null || !host.browsingActive) return;
+    final version = _loadVersion;
+    final wait = [5, 15, 30, 60][_attempt.clamp(0, 3)];
+    _attempt++;
+    _retry = Timer(Duration(seconds: wait), () {
+      _retry = null;
+      if (version != _loadVersion ||
+          host.disposed ||
+          !host.browsingActive ||
+          !offline) {
+        return;
+      }
+      if (host.transferring || loading || loadingMore) {
+        _connectionFailure(error);
+        return;
+      }
+      unawaited(load());
+    });
+  }
+
   bool loading = false;
   bool loadingMore = false;
   bool hasMore = false;
@@ -164,6 +194,10 @@ class LibraryBrowser {
 
   /// Forgets everything about the signed-in account.
   void reset() {
+    _retry?.cancel();
+    _retry = null;
+    offline = false;
+    _attempt = 0;
     needsReconnect = false;
     _loadVersion++;
     forgetChangeTracking();
@@ -211,9 +245,15 @@ class LibraryBrowser {
   }
 
   /// Ends loads still running; used when the app is shutting down.
-  void cancelLoads() => _loadVersion++;
+  void cancelLoads() {
+    _retry?.cancel();
+    _retry = null;
+    _loadVersion++;
+  }
 
   Future<void> load({bool refresh = true}) async {
+    _retry?.cancel();
+    _retry = null;
     final run = _LoadRun(
       version: ++_loadVersion,
       session: host.account,
@@ -259,11 +299,12 @@ class LibraryBrowser {
       await _publishListing(listing, run.listingKey);
     } catch (e) {
       if (run.version == _loadVersion) {
-        needsReconnect = e is CloudException && e.statusCode == 401;
+        _connectionFailure(e);
         host.error = errorMessage(e);
       }
     } finally {
       if (run.version == _loadVersion) {
+        if (!offline) _attempt = 0;
         loading = false;
         refreshing = false;
         loadingMore = false;
@@ -282,6 +323,7 @@ class LibraryBrowser {
 
   /// Shows what is already known for the view while the load runs.
   void _startLoad(_LoadRun run, {required bool keepItems}) {
+    offline = false;
     loading = true;
     refreshing = keepItems && items.isNotEmpty;
     loadingMore = false;
@@ -745,7 +787,10 @@ class LibraryBrowser {
       _mergePage(listing, page, query);
       await _publishListing(listing, key);
     } catch (e) {
-      if (version == _loadVersion) host.error = errorMessage(e);
+      if (version == _loadVersion) {
+        _connectionFailure(e);
+        host.error = errorMessage(e);
+      }
     } finally {
       if (version == _loadVersion) {
         loadingMore = false;
@@ -991,6 +1036,7 @@ class LibraryBrowser {
     } catch (e) {
       if (requestListing != null &&
           _stillShowing(requestListing, requestSession!, requestVersion)) {
+        _connectionFailure(e);
         host.error ??= errorMessage(e);
         _dayRequests.clear();
       }

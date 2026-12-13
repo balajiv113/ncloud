@@ -20,8 +20,13 @@ import 'backup_status.dart';
 import 'failures_sheet.dart';
 
 class FolderBackupScreen extends StatefulWidget {
-  const FolderBackupScreen({super.key, required this.controller});
+  const FolderBackupScreen({
+    super.key,
+    required this.controller,
+    this.suggestedAlbum,
+  });
   final AppController controller;
+  final String? suggestedAlbum;
 
   @override
   State<FolderBackupScreen> createState() => _FolderBackupScreenState();
@@ -44,6 +49,18 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
   Future<void> _load() async {
     await sync.load();
     if (mounted) setState(() => _loading = false);
+    final name = widget.suggestedAlbum;
+    if (mounted &&
+        name != null &&
+        !sync.busy &&
+        sync.error == null &&
+        !sync.pairs.any(
+          (p) =>
+              p.folder.name == name ||
+              p.folder.kind == DeviceSourceKind.library,
+        )) {
+      await _edit();
+    }
   }
 
   @override
@@ -93,8 +110,11 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
   Future<void> _edit([FolderPair? pair]) async {
     final created = await Navigator.of(context).push<FolderPair>(
       MaterialPageRoute(
-        builder: (_) =>
-            BackupSetupScreen(controller: widget.controller, pair: pair),
+        builder: (_) => BackupSetupScreen(
+          controller: widget.controller,
+          pair: pair,
+          suggestedAlbum: pair == null ? widget.suggestedAlbum : null,
+        ),
       ),
     );
     if (mounted && created != null && !sync.busy) {
@@ -305,12 +325,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ? BackupNumbers.fromProgress(sync.progress)
         : BackupNumbers.fromState(state);
     final schedule = pair.schedule;
-    final checking = sync.activeId == pair.id
-        ? sync.phase == 'Checking cloud copies'
-        : state?['phase'] == 'Checking cloud copies';
-    final checked = sync.activeId == pair.id
-        ? sync.progress.cloudChecked
-        : (state?['cloudChecked'] as int? ?? 0);
+    final checking = numbers.cloudChecked != null;
     final scheduleLabel = schedule == null
         ? 'Manual'
         : 'Daily, ${TimeOfDay(hour: schedule.hour, minute: schedule.minute).format(context)}';
@@ -426,14 +441,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               ],
             ),
             if (active && checking) ...[
-              Text(
-                '${formatCount(checked)} of ${formatCount(numbers.toUpload)} checked',
-              ),
+              Text('${numbers.progressLine ?? 'Checking'} checked'),
               LinearProgressIndicator(
                 semanticsLabel: 'Cloud comparison',
-                value: numbers.toUpload == 0
-                    ? null
-                    : (checked / numbers.toUpload).clamp(0, 1),
+                value: numbers.stageFraction,
               ),
             ] else if (active)
               ..._progress(numbers),
@@ -453,10 +464,20 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                  '${formatCount(numbers.backedUp - numbers.transferred)} already saved · ${formatCount(numbers.transferred)} uploaded · ${formatCount(numbers.unfinished)} remaining',
+                  '${formatCount((numbers.backedUp - numbers.transferred).clamp(0, numbers.found))} already saved · ${formatCount(numbers.transferred)} uploaded · ${formatCount(numbers.unfinished)} remaining',
                 ),
               ),
             if (!active) ..._summary(pair, numbers),
+            if (!active && sync.waitingToRetry(pair))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Automatic retry pending'),
+                subtitle: const Text('Keep nCloud open to resume.'),
+                trailing: TextButton(
+                  onPressed: () => _perform(() => sync.cancelRecovery(pair)),
+                  child: const Text('Pause'),
+                ),
+              ),
             if (!active && state?['status'] == 'success')
               Wrap(
                 children: [
@@ -506,7 +527,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 onPressed: () => reconnect(context, widget.controller),
                 child: const Text('Reconnect Nextcloud'),
               ),
-            if (state?['error'] case final String message)
+            if (state?['error'] case final String message when !live)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6, right: 8),
                 child: Text(

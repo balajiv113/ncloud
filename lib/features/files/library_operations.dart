@@ -10,6 +10,12 @@ import 'file_resolver.dart';
 import 'library_mutations.dart';
 import 'original_transfers.dart';
 
+typedef UploadSource = ({
+  String name,
+  Future<int?> Function() length,
+  Stream<List<int>> Function() open,
+});
+
 /// Changes to the library and transfers of its files: moving, copying, deleting
 /// and favoriting, new folders, uploads, the trash and downloads. One runs at a
 /// time ([busy]); each is bound to the account that started it, so a change of
@@ -53,6 +59,73 @@ class LibraryOperations {
   /// Progress of the running operation, in files.
   int completed = 0;
   int total = 0;
+  String? uploading;
+  bool stopUploads = false;
+  double fileProgress = 0;
+
+  /// Keep a fixed destination, stream one original at a time and only reload
+  /// the folder once. Stop requests take effect between files.
+  Future<void> uploadQueue(List<UploadSource> sources) async {
+    final session = account();
+    if (busy || session == null || sources.isEmpty) return;
+    final folder = List.of(directory());
+    bool current() => !disposed() && identical(session, account());
+    busy = true;
+    stopUploads = false;
+    total = sources.length;
+    completed = 0;
+    status.error = null;
+    status.notice = null;
+    Object? failure;
+    try {
+      for (final source in sources) {
+        if (stopUploads || !current()) break;
+        uploading = source.name;
+        fileProgress = 0;
+        onChanged();
+        validateName(source.name);
+        final size = await source.length();
+        if (size == null || size < 0) {
+          throw FormatException('Could not read ${source.name}.');
+        }
+        if (!current()) break;
+        var sent = 0;
+        final throttle = Stopwatch()..start();
+        final stream = source.open().map((bytes) {
+          sent += bytes.length;
+          if (size > 0 && current() && throttle.elapsedMilliseconds >= 250) {
+            fileProgress = (sent / size).clamp(0, 0.99);
+            throttle.reset();
+            onChanged();
+          }
+          return bytes;
+        });
+        await client.uploadNew(session, [...folder, source.name], stream, size);
+        completed++;
+      }
+    } catch (e) {
+      failure = e;
+    }
+    try {
+      if (!current()) return;
+      uploading = null;
+      if (completed > 0) {
+        store.invalidateFolder(folder);
+        await refresh(coversChanged: true, current: current);
+      }
+      if (!current()) return;
+      if (failure != null) {
+        status.error =
+            '$completed of $total uploaded. ${errorMessage(failure)}';
+      } else {
+        status.notice = '$completed of $total uploaded';
+      }
+    } finally {
+      busy = false;
+      uploading = null;
+      if (!disposed()) onChanged();
+    }
+  }
 
   /// Applies [operation] (`move`, `copy`, `rename`, `delete` or `favorite`)
   /// to [files]. Returns whether every file succeeded.

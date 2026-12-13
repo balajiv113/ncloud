@@ -83,6 +83,22 @@ void main() {
       expect(recovered.transferred, 1);
       final files = (await client.listFolder(account, pair.cloudRoot)).children;
       expect(files, hasLength(13));
+      final usage = await client.storageUsage(account);
+      expect(usage.used, greaterThanOrEqualTo(video.length));
+      final album = await client.createAlbum(account, pair.remote.single);
+      final photo = files.firstWhere((file) => file.name == 'image0.jpg');
+      await client.addToAlbum(account, album, photo);
+      expect(
+        (await client.albums(
+          account,
+        )).singleWhere((a) => a.name == album.name).count,
+        1,
+      );
+      expect(await client.albumFiles(account, album), hasLength(1));
+      expect(
+        (await client.listFolder(account, pair.cloudRoot)).children,
+        hasLength(13),
+      );
       final saved = await client.download(
         account,
         files.singleWhere((f) => f.name == 'movie.mp4'),

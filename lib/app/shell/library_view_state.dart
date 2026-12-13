@@ -83,17 +83,19 @@ class LibraryViewState {
   List<CloudFile> visibleFiles(
     List<CloudFile> items, {
     required bool drive,
+    LibrarySort? driveSort,
     required bool collection,
   }) {
     final slot = _visibleMemos.putIfAbsent((drive, collection), MemoSlot.new);
-    final key = (items, query, subfolder, filter, sort);
+    final effectiveSort = drive ? driveSort ?? sort : sort;
+    final key = (items, query, subfolder, filter, effectiveSort);
     if (slot.key == key) return slot.value! as List<CloudFile>;
     final files = filterAndSortFiles(
       items,
       query: query,
       subfolder: subfolder,
       filter: filter,
-      sort: sort,
+      sort: effectiveSort,
       drive: drive,
       collection: collection,
     );

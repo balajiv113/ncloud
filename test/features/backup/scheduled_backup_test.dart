@@ -192,6 +192,25 @@ void main() {
     });
   });
 
+  test(
+    'a deliberate pause survives a worker restart until the next daily time',
+    () async {
+      final pair = await add();
+      await device.put('only.jpg', 'original');
+      final next = pair.schedule!.next(now);
+      await journal.writeState(pair.id, {
+        'status': 'paused',
+        'runRevision': pair.revision,
+        'pausedUntil': next.toUtc().toIso8601String(),
+      });
+      await runner().run(pair.id, pair.revision);
+      expect(cloud.uploads, 0);
+      now = next;
+      await runner().run(pair.id, pair.revision);
+      expect(cloud.uploads, 1);
+    },
+  );
+
   test('daily time validation and serialization', () {
     expect(
       () => BackupSchedule(created: created, hour: 24),

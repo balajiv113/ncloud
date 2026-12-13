@@ -305,6 +305,31 @@ class SyncJournal {
     return found;
   }
 
+  /// Only an unambiguous backup destination may identify a phone original.
+  Future<Receipt?> uniqueSource(String pair, List<String> target) async {
+    final rows = await (await db).query(
+      'receipts',
+      where: "pair=? AND side='local' AND target=?",
+      whereArgs: [pair, jsonEncode(target)],
+      limit: 2,
+    );
+    return rows.length == 1 ? Receipt.fromRow(rows.single) : null;
+  }
+
+  Future<void> forgetCopy(String pair, Receipt receipt) async {
+    await (await db).delete(
+      'receipts',
+      where:
+          "pair=? AND side='local' AND path=? AND target_version=? AND version=?",
+      whereArgs: [
+        pair,
+        jsonEncode(receipt.path),
+        receipt.targetVersion,
+        receipt.version,
+      ],
+    );
+  }
+
   /// Every receipt of [pair] whose file has this [fingerprint]: the same
   /// content wherever it was, or has since been moved to.
   Future<List<Receipt>> receiptsWithFingerprint(

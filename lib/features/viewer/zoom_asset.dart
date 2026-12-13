@@ -108,6 +108,10 @@ class _ZoomViewState extends State<ZoomView>
             1,
             1,
           ));
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _transform.value = to;
+      return;
+    }
     final tween = Matrix4Tween(begin: from, end: to);
     void step() => _transform.value = tween.evaluate(_animation);
     _animation

@@ -153,6 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(
                     controller: _server,
                     readOnly: widget.reconnecting,
+                    maxLines: widget.reconnecting ? null : 1,
                     enabled: !c.signingIn,
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.go,

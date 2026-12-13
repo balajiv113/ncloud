@@ -40,7 +40,9 @@ class MediaGridTile extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
           padding: EdgeInsets.all(selected ? 6 : 0),
           color: colors.primaryContainer,
           child: Stack(
@@ -70,6 +72,20 @@ class MediaGridTile extends StatelessWidget {
                         : Icons.radio_button_unchecked,
                     color: selected ? colors.primary : Colors.white,
                     size: 22,
+                  ),
+                ),
+              if (!selecting &&
+                  file.onPhone == null &&
+                  controller.savedOffline(file))
+                const Positioned(
+                  top: 5,
+                  right: 5,
+                  child: Icon(
+                    Icons.offline_pin,
+                    color: Colors.white,
+                    size: 18,
+                    semanticLabel: 'Saved offline',
+                    shadows: [Shadow(blurRadius: 4)],
                   ),
                 ),
               if (file.favorite)

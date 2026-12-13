@@ -72,6 +72,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
   void didUpdateWidget(VideoAsset oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.active) {
+      if (oldWidget.active) _remember();
       _player?.pause();
     } else if (!oldWidget.active) {
       _autoplay();
@@ -80,13 +81,28 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _player?.pause();
+    if (state != AppLifecycleState.resumed) {
+      _remember();
+      _player?.pause();
+    }
+  }
+
+  void _remember() {
+    final value = _player?.value;
+    if (value != null && value.isInitialized) {
+      widget.controller.preferences.remember(
+        widget.file,
+        value.position,
+        value.duration,
+      );
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _skipHint?.cancel();
+    _remember();
     _player?.dispose();
     super.dispose();
   }
@@ -116,6 +132,14 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
         throw const CloudException('Reconnect to stream this video.');
       }
       await player.initialize().timeout(const Duration(seconds: 45));
+      if (!mounted) {
+        await player.dispose();
+        return;
+      }
+      final resume = widget.controller.preferences.position(widget.file);
+      if (resume > Duration.zero && resume < player.value.duration) {
+        await player.seekTo(resume);
+      }
       if (!mounted) {
         await player.dispose();
         return;
@@ -240,7 +264,10 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
               if (_skipDirection != 0) _skipIndicator(),
               if (value.isBuffering)
                 const IgnorePointer(
-                  child: CircularProgressIndicator(color: Colors.white),
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    semanticsLabel: 'Buffering video',
+                  ),
                 )
               else if (showControls)
                 _centerButton(player, value),
@@ -339,6 +366,12 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                   ),
                   child: Slider(
                     value: position,
+                    secondaryTrackValue: value.buffered.isEmpty
+                        ? null
+                        : value.buffered.last.end.inMilliseconds
+                              .toDouble()
+                              .clamp(0.0, total),
+                    secondaryActiveColor: Colors.white54,
                     max: total > 0 ? total : 1,
                     semanticFormatterCallback: (v) =>
                         formatPlaybackTime(Duration(milliseconds: v.round())),

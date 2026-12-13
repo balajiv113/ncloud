@@ -21,6 +21,9 @@ import 'package:ncloud/features/phone/phone_source.dart';
 import 'package:ncloud/features/phone/phone_tile.dart';
 import 'package:ncloud/features/phone/phone_timeline.dart';
 import 'package:ncloud/features/phone/phone_viewer.dart';
+import 'package:ncloud/features/viewer/asset_viewer.dart';
+import 'package:ncloud/models.dart';
+import '../../support/sample_library.dart';
 import 'package:ncloud/providers/nextcloud/nextcloud_client.dart';
 
 import '../../app_test.dart' show MemoryStore;
@@ -97,6 +100,44 @@ PhoneTimeline overlay(PhoneSource source, Map<String, BackupState> states) =>
     );
 
 void main() {
+  testWidgets(
+    'viewer pages from phone to cloud without showing cloud actions on a phone original',
+    (tester) async {
+      final phone = overlay(_Source([photo('local', 1)]), {
+        'local': BackupState.waiting,
+      });
+      await phone.load();
+      final c = AppController(
+        store: MemoryStore(),
+        client: SampleLibrary(),
+        phoneTimeline: phone,
+      )..account = account;
+      addTearDown(c.dispose);
+      final files = <CloudFile>[
+        phone.files.single,
+        sampleFiles().firstWhere((file) => file.isImage),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssetViewer(files: files, initialIndex: 0, controller: c),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Waiting to back up'), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsNothing);
+      await tester.tap(find.byTooltip('Details'));
+      await tester.pumpAndSettle();
+      expect(find.text('On this phone · Camera'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(PageView), const Offset(-640, 0));
+      await tester.pumpAndSettle();
+      expect(find.text(files.last.name), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('a phone photo shows its thumbnail and says where it stands', (
     tester,
   ) async {

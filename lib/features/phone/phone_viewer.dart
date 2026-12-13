@@ -66,7 +66,8 @@ class _PhoneViewerState extends State<PhoneViewer> {
               _index = index;
               _zoomed = false;
             }),
-            itemBuilder: (context, index) => _PhonePage(
+            itemBuilder: (context, index) => PhoneMediaPage(
+              active: index == _index,
               key: ValueKey(widget.files[index].key),
               file: widget.files[index],
               phone: widget.phone,
@@ -135,25 +136,27 @@ class _PhoneViewerState extends State<PhoneViewer> {
 /// photo itself once that has loaded, and for a video a play button.
 ///
 /// Neither is copied when the phone lets it be read where it is.
-class _PhonePage extends StatefulWidget {
-  const _PhonePage({
+class PhoneMediaPage extends StatefulWidget {
+  const PhoneMediaPage({
     super.key,
     required this.file,
     required this.phone,
+    required this.active,
     required this.onZoomChanged,
     required this.onTap,
   });
 
   final CloudFile file;
   final PhoneTimeline phone;
+  final bool active;
   final ValueChanged<bool> onZoomChanged;
   final VoidCallback onTap;
 
   @override
-  State<_PhonePage> createState() => _PhonePageState();
+  State<PhoneMediaPage> createState() => _PhonePageState();
 }
 
-class _PhonePageState extends State<_PhonePage> {
+class _PhonePageState extends State<PhoneMediaPage> {
   late final Future<Uint8List?> _picture = widget.phone.thumbnails!.of(
     widget.file.onPhone!.id,
     2048,
@@ -175,14 +178,24 @@ class _PhonePageState extends State<_PhonePage> {
   @override
   void initState() {
     super.initState();
-    if (!widget.file.isVideo) unawaited(_loadFull());
+    if (widget.active && !widget.file.isVideo) unawaited(_loadFull());
+  }
+
+  @override
+  void didUpdateWidget(PhoneMediaPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active) {
+      _player?.pause();
+    } else if (!oldWidget.active && !widget.file.isVideo && _full == null) {
+      unawaited(_loadFull());
+    }
   }
 
   /// Asks the phone for the photo. One only flicked past is not worth it, so it
   /// waits a moment and gives up if the page has gone.
   Future<void> _loadFull() async {
     await Future<void>.delayed(const Duration(milliseconds: 250));
-    if (_gone) return;
+    if (_gone || !widget.active) return;
     try {
       final image = await widget.phone.image(widget.file.onPhone!.id);
       if (_gone || image == null) return;
@@ -211,7 +224,11 @@ class _PhonePageState extends State<_PhonePage> {
         await player.dispose();
         return;
       }
-      await player.play();
+      if (widget.active) await player.play();
+      if (_gone) {
+        await player.dispose();
+        return;
+      }
       setState(() {
         _player = player;
         _preparing = false;
@@ -246,6 +263,10 @@ class _PhonePageState extends State<_PhonePage> {
       rethrow;
     }
     unawaited(_video?.release());
+    if (_gone) {
+      await video.release();
+      return player;
+    }
     _video = video;
     return player;
   }

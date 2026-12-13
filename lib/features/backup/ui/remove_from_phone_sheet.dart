@@ -36,6 +36,8 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
   RemovalResult? _result;
   String? _error;
   int _ageDays = 0;
+  bool _keepFavorites = true;
+  bool _largeVideos = false;
 
   static String _message(Object error) => error is PlatformException
       ? (error.message ?? error.code)
@@ -77,6 +79,7 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(
           'Move $photos ${photos == 1 ? 'file' : 'files'} to the trash?',
         ),
@@ -304,10 +307,24 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
   }
 
   Widget _summary(ThemeData theme, RemovalPlan verified) {
-    final plan = _ageDays == 0
-        ? verified
-        : verified.olderThan(DateTime.now().subtract(Duration(days: _ageDays)));
+    final supportsFavorites = verified.removable.any(
+      (f) => f.entry.favorite != null,
+    );
+    final supportsLargeVideos = verified.removable.any(
+      (f) =>
+          f.entry.contentType.startsWith('video/') &&
+          (f.receipt.size ?? f.entry.size) >= 100 * 1024 * 1024,
+    );
+    final plan = verified.filtered(
+      cutoff: _ageDays == 0
+          ? null
+          : DateTime.now().subtract(Duration(days: _ageDays)),
+      keepFavorites: supportsFavorites && _keepFavorites,
+      largeVideos: supportsLargeVideos && _largeVideos,
+    );
     final lines = <String>[
+      if (verified.removable.length > plan.removable.length)
+        '${formatCount(verified.removable.length - plan.removable.length)} excluded by your filters',
       if (plan.keptFor(KeepReason.notBackedUp) > 0)
         '${formatCount(plan.keptFor(KeepReason.notBackedUp))} not backed up '
             'yet, or changed since',
@@ -327,6 +344,18 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
           Wrap(
             spacing: 8,
             children: [
+              if (supportsFavorites)
+                FilterChip(
+                  label: const Text('Keep phone favorites'),
+                  selected: _keepFavorites,
+                  onSelected: (v) => setState(() => _keepFavorites = v),
+                ),
+              if (supportsLargeVideos)
+                FilterChip(
+                  label: const Text('Videos ≥ 100 MB'),
+                  selected: _largeVideos,
+                  onSelected: (v) => setState(() => _largeVideos = v),
+                ),
               for (final days in [0, 30, 90])
                 ChoiceChip(
                   label: Text(

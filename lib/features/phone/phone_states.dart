@@ -9,6 +9,7 @@ class PhoneStates {
   PhoneStates(Iterable<FileMark> marks) {
     for (final mark in marks) {
       _keep(_byId, mark.id, mark.state);
+      if (mark.id != null) continue;
       _keep(
         _byNameAndSize,
         mark.size > 0 ? '${mark.name}|${mark.size}' : null,
