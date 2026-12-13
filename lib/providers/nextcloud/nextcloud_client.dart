@@ -114,6 +114,7 @@ class NextcloudClient
     <d:displayname/><d:resourcetype/><d:getcontenttype/>
     <d:getcontentlength/><d:getlastmodified/><d:getetag/><oc:fileid/><oc:favorite/>
     <oc:permissions/><oc:share-types/><nc:is-mount-root/>
+    <nc:metadata-photos-original_date_time/>
   ''';
 
   @override
@@ -1925,6 +1926,9 @@ class NextcloudClient
       }
 
       if (props.isEmpty) continue;
+      final originalSeconds = int.tryParse(
+        value('metadata-photos-original_date_time', 'http://nextcloud.org/ns'),
+      );
       final sharing = _parseSharing(
         permissions: value('permissions', 'http://owncloud.org/ns'),
         mountRoot: value('is-mount-root', 'http://nextcloud.org/ns'),
@@ -1955,6 +1959,15 @@ class NextcloudClient
           contentType: value('getcontenttype'),
           size: int.tryParse(value('getcontentlength')) ?? 0,
           modified: _parseModified(value('getlastmodified')),
+          taken:
+              originalSeconds != null &&
+                  originalSeconds > 0 &&
+                  originalSeconds <= 253402300799
+              ? DateTime.fromMillisecondsSinceEpoch(
+                  originalSeconds * 1000,
+                  isUtc: true,
+                )
+              : null,
           id: value('fileid', 'http://owncloud.org/ns').isEmpty
               ? null
               : value('fileid', 'http://owncloud.org/ns'),

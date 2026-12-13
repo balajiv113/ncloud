@@ -18,6 +18,7 @@ typedef ImportReport = ({
   int companions,
   int unmatched,
   int malformed,
+  int reviewDates,
 });
 
 /// The only files exposed to SyncEngine are the prepared originals and, for
@@ -153,14 +154,14 @@ class PreparedImport implements FolderAccess {
         media.removeWhere((item) => !inSection(item.path));
       }
       int files = 0, dates = 0, locations = 0, companions = 0, unmatched = 0;
+      final reviewDates = <String>[];
       final folder = Directory('$destination/files')..createSync();
       final watch = Stopwatch()..start();
       progress.send((0, media.length));
       void prepare(ArchiveFile entry, String path) {
         final parts = _parts(path);
         // Match sidecars using the full export path before flattening.
-        final data = index.lookup(path);
-        final date = data?.taken ?? entry.lastModDateTime;
+        var data = index.lookup(path);
         final name = parts.last;
         final dot = name.lastIndexOf('.');
         final collisions = <File>[];
@@ -172,6 +173,20 @@ class PreparedImport implements FolderAccess {
           );
         }
         _write(entry, target);
+        DateTime? cameraDate;
+        if (kind == ExportKind.googlePhotos &&
+            (data?.taken == null || data?.taken == data?.added)) {
+          cameraDate = originalPhotoDate(target);
+          if (cameraDate != null && data != null) {
+            // Keep the original camera tags even when adding GPS or a caption.
+            data = ExportMetadata(
+              point: data.point,
+              description: data.description,
+            );
+          }
+        }
+        final capture = cameraDate ?? data?.taken;
+        final date = capture ?? entry.lastModDateTime;
         final tagged =
             data != null &&
             (data.taken != null ||
@@ -191,9 +206,20 @@ class PreparedImport implements FolderAccess {
             return;
           }
         }
-        if (data?.taken != null) dates++;
+        if (capture != null) dates++;
+        // Keep this report outside files/ so it never enters the backup.
+        if (capture == null || (cameraDate == null && data?.added == capture)) {
+          final reason = capture != null
+              ? 'Google capture and upload times match'
+              : data == null
+              ? 'No matching metadata; using ZIP date'
+              : 'No capture date found; using ZIP date';
+          reviewDates.add(
+            '${target.uri.pathSegments.last}\t${date.toLocal().toIso8601String().substring(0, 10)} · $reason',
+          );
+        }
         if (data?.point != null) locations++;
-        if (!tagged) unmatched++;
+        if (!tagged && cameraDate == null) unmatched++;
         if (xmp != null) {
           File('${target.path}.xmp')
             ..writeAsStringSync(xmp)
@@ -247,8 +273,14 @@ class PreparedImport implements FolderAccess {
       if (files == 0) {
         throw const FormatException('No matching files in the export.');
       }
+      if (reviewDates.isNotEmpty) {
+        File(
+          '$destination/date-review.txt',
+        ).writeAsStringSync(reviewDates.join('\n'));
+      }
       return (
         files: files,
+        reviewDates: reviewDates.length,
         dates: dates,
         locations: locations,
         companions: companions,
@@ -260,6 +292,11 @@ class PreparedImport implements FolderAccess {
         input.closeSync();
       }
     }
+  }
+
+  Future<List<String>> dateReview() async {
+    final dir = await directory();
+    return File('${dir.path}/date-review.txt').readAsLines();
   }
 
   static bool _identicalFiles(File a, File b) {

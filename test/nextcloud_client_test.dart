@@ -73,6 +73,34 @@ void main() {
     },
   );
 
+  test(
+    'timeline prefers Nextcloud Photos capture date without changing the file modification date',
+    () {
+      for (final stamp in [
+        '1308139200',
+        '0',
+        '',
+        'invalid',
+        '999999999999999',
+      ]) {
+        final file = NextcloudClient.parseFiles(
+          multistatus(
+            responseEntry(
+              properties:
+                  '<nc:metadata-photos-original_date_time xmlns:nc="http://nextcloud.org/ns">$stamp</nc:metadata-photos-original_date_time>',
+            ),
+          ),
+          account,
+        ).single;
+        expect(file.modified, DateTime.utc(2026, 11, 4, 10, 11, 12));
+        expect(
+          file.timelineDate,
+          stamp == '1308139200' ? DateTime.utc(2011, 6, 15, 12) : file.modified,
+        );
+      }
+    },
+  );
+
   test('server delete permission decides whether a file can be deleted', () {
     final files = NextcloudClient.parseFiles(
       multistatus(

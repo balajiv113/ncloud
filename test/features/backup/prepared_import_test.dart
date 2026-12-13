@@ -226,6 +226,123 @@ void main() {
     },
   );
 
+  test(
+    'a recent Google upload does not replace an older EXIF capture date',
+    () async {
+      final original = image.Image(width: 8, height: 4);
+      original.exif.exifIfd[0x9003] = image.IfdValueAscii(
+        '2012:07:14 08:30:00',
+      );
+      original.exif.exifIfd[0x9011] = image.IfdValueAscii('+05:30');
+      final bytes = image.encodeJpg(original);
+      final uploaded = {
+        'timestamp': '${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
+      };
+      final path = zip('recent', {
+        for (final name in ['missing', 'created', 'same', 'edited'])
+          '$name.jpg': bytes,
+        for (final name in ['created', 'same', 'edited'])
+          '$name.jpg.supplemental-metadata.json': json({
+            'creationTime': uploaded,
+            if (name == 'same') 'photoTakenTime': uploaded,
+            if (name == 'edited')
+              'photoTakenTime': {
+                'timestamp': '${taken.millisecondsSinceEpoch ~/ 1000}',
+              },
+            'geoData': {'latitude': 12.5, 'longitude': 72.25},
+            'description': name,
+          }),
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      await sync.run(rule);
+      expect(server.uploadLog, hasLength(4));
+      for (final upload in server.uploadLog) {
+        final edited = upload.path.last == 'edited.jpg';
+        expect(
+          upload.modified!.toUtc(),
+          edited ? taken : DateTime.utc(2012, 7, 14, 3),
+          reason: upload.path.last,
+        );
+        final tags = image.decodeJpgExif(
+          Uint8List.fromList(server.files[upload.path.join('/')]!.bytes),
+        )!;
+        expect(
+          tags.exifIfd[0x9003].toString(),
+          edited ? '2020:04:05 06:07:08' : '2012:07:14 08:30:00',
+        );
+        if (!edited) expect(tags.exifIfd[0x9011].toString(), '+05:30');
+        if (upload.path.last != 'missing.jpg') {
+          expect(tags.gpsIfd[2]!.toDouble(1), 30);
+        }
+      }
+    },
+  );
+
+  test(
+    'undated files are listed locally and an upload time alone never becomes EXIF',
+    () async {
+      final path = zip('undated', {
+        'scan.jpg': jpeg,
+        'scan.jpg.json': json({
+          'creationTime': {'timestamp': '1700000000'},
+        }),
+        'missing.jpg': image.encodeJpg(image.Image(width: 9, height: 8)),
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      final report = await PreparedImport(rule.id, base: base).dateReview();
+      expect(report, hasLength(2));
+      expect(report.first, contains('No capture date found'));
+      expect(report.last, contains('No matching metadata'));
+      expect(sync.results[rule.id]?['reviewDates'], 2);
+      await sync.run(rule);
+      expect(server.uploads, 2);
+      expect(server.files['Backup/scan.jpg']!.bytes, jpeg);
+    },
+  );
+
+  test(
+    'Google duplicate numbers after a shortened supplemental suffix keep distinct capture dates',
+    () async {
+      const name = 'Takeout/Google Photos/Photos from 2020/long-file-name';
+      final path = zip('duplicates', {
+        '$name.jpg': jpeg,
+        '$name(1).jpg': jpeg,
+        for (final suffix in ['', '(1)'])
+          '$name.jpg.supplemental-met$suffix.json': json({
+            'title': 'long-file-name.jpg',
+            'photoTakenTime': {
+              'timestamp': suffix.isEmpty ? '1577836800' : '1577923200',
+            },
+            'creationTime': {'timestamp': '1700000000'},
+          }),
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      await sync.run(rule);
+      expect(
+        {
+          for (final upload in server.uploadLog)
+            upload.path.last: upload.modified!.toUtc(),
+        },
+        {
+          'long-file-name.jpg': DateTime.utc(2020),
+          'long-file-name(1).jpg': DateTime.utc(2020, 1, 2),
+        },
+      );
+    },
+  );
+
   test('PNG gets an EXIF chunk with intact image data', () {
     final file = File('${base.path}/image.png')
       ..writeAsBytesSync(image.encodePng(image.Image(width: 13, height: 7)));
@@ -233,6 +350,7 @@ void main() {
     final data = file.readAsBytesSync();
     expect(latin1.decode(data), contains('2020:04:05 06:07:08'));
     expect(image.decodePng(data)!.width, 13);
+    expect(originalPhotoDate(file), taken);
   });
 
   test('video creation time and ISO 6709 location survive decoding', () async {

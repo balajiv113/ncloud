@@ -43,6 +43,23 @@ void main() {
         wifiOnly: false,
       );
       await client.ensureFolder(account, pair.remote);
+      // Upload a photo today without setting mtime. The timeline should use
+      // the date Nextcloud Photos extracted from the original EXIF instead.
+      final old = image.Image(width: 19, height: 12);
+      old.exif.exifIfd[0x9003] = image.IfdValueAscii('2011:06:15 12:00:00');
+      final oldBytes = image.encodeJpg(old);
+      await client.uploadNew(
+        account,
+        [...pair.remote, 'old.jpg'],
+        Stream.value(oldBytes),
+        oldBytes.length,
+      );
+      final oldPhoto = (await client.searchPage(
+        account,
+        path: pair.remote,
+      )).files.singleWhere((file) => file.name == 'old.jpg');
+      expect(oldPhoto.modified!.year, DateTime.now().year);
+      expect(oldPhoto.timelineDate?.year, 2011);
       Future<SyncProgress> run(
         String database, {
         bool interrupt = false,
@@ -193,6 +210,7 @@ void main() {
             rule.cloudRoot,
           )).children.singleWhere((f) => f.name == name);
           expect(uploaded.modified!.millisecondsSinceEpoch, 1700000000000);
+          expect(uploaded.timelineDate!.toUtc().year, 2023);
           final data = BytesBuilder();
           await (await client.download(
             account,

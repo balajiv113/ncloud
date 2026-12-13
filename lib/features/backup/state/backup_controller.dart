@@ -542,22 +542,28 @@ class BackupController extends ChangeNotifier {
       final summary = [
         '${report.files} media files prepared locally',
         '${report.dates} dates restored · ${report.locations} locations restored',
+        if (report.files > report.dates)
+          '${report.files - report.dates} without a confirmed capture date use the export file date and may appear as recent',
         if (report.unmatched > 0)
-          '${report.unmatched} without matching metadata: original tags and export dates kept',
+          '${report.unmatched} without usable export metadata: original tags kept',
         if (report.companions > 0)
           '${report.companions} XMP companions for formats that could not be tagged directly',
         if (report.malformed > 0)
           '${report.malformed} unreadable metadata files',
       ].join('\n');
+      final state = <String, dynamic>{
+        'importSummary': summary,
+        'reviewDates': report.reviewDates,
+      };
       await journal.save(pair);
       try {
-        await journal.writeState(id, {'importSummary': summary});
+        await journal.writeState(id, state);
       } catch (_) {
         await journal.forget(id);
         rethrow;
       }
       pairs.add(pair);
-      results[id] = {'importSummary': summary};
+      results[id] = state;
       return pair;
     } on Object {
       if (created) await prepared.clearStaging();

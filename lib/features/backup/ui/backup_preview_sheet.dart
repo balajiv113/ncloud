@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../archive/prepared_import.dart';
 import '../engine/backup_preview.dart';
 import '../engine/sync_errors.dart';
 import '../state/backup_controller.dart';
@@ -82,6 +83,7 @@ class _BackupPreviewSheetState extends State<BackupPreviewSheet> {
               else
                 Flexible(
                   child: _Body(
+                    sync: widget.sync,
                     preview: snapshot.data!,
                     pair: widget.pair,
                     importSummary:
@@ -144,7 +146,13 @@ class _Message extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.preview, required this.pair, this.importSummary});
+  const _Body({
+    required this.preview,
+    required this.pair,
+    required this.sync,
+    this.importSummary,
+  });
+  final BackupController sync;
   final String? importSummary;
 
   final BackupPreview preview;
@@ -155,6 +163,7 @@ class _Body extends StatelessWidget {
     final theme = Theme.of(context);
     final dates = MaterialLocalizations.of(context);
     final p = preview;
+    final count = sync.results[pair.id]?['reviewDates'] as int? ?? 0;
     return ListView(
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -163,6 +172,46 @@ class _Body extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(importSummary!),
+          ),
+        if (count > 0 && PreparedImport.matches(pair))
+          TextButton.icon(
+            icon: const Icon(Icons.event_note_outlined),
+            label: Text('Review dates for ${formatCount(count)} files'),
+            onPressed: () {
+              final rows = PreparedImport(
+                pair.id,
+                base: sync.importBase,
+              ).dateReview();
+              showModalBottomSheet<void>(
+                context: context,
+                showDragHandle: true,
+                builder: (_) => SafeArea(
+                  child: FutureBuilder<List<String>>(
+                    future: rows,
+                    builder: (_, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Text(
+                          'Could not read the local date report.',
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      return ListView.builder(
+                        itemCount: snapshot.data!.length,
+                        itemBuilder: (_, i) {
+                          final parts = snapshot.data![i].split('\t');
+                          return ListTile(
+                            title: Text(parts.first),
+                            subtitle: Text(parts.last),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
           ),
         if (p.destinationExists == true && !p.isEmpty) ...[
           Semantics(

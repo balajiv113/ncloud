@@ -148,7 +148,7 @@ Future<void> showViewOptions(
                   Text(
                     captureDates
                         ? 'Capture dates. Photos load as you scroll.'
-                        : 'Modification dates. Photos load as you scroll.',
+                        : 'Capture dates when available, otherwise modification dates. Photos load as you scroll.',
                     style: const TextStyle(fontSize: 11),
                   ),
               ],

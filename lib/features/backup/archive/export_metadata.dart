@@ -11,8 +11,11 @@ enum ExportKind {
 typedef GeoPoint = ({double latitude, double longitude, double? altitude});
 
 class ExportMetadata {
-  const ExportMetadata({this.taken, this.point, this.description});
+  const ExportMetadata({this.taken, this.added, this.point, this.description});
   final DateTime? taken;
+
+  /// Google library creation is often the upload, not when the shutter fired.
+  final DateTime? added;
   final GeoPoint? point;
   final String? description;
 
@@ -76,7 +79,8 @@ class ExportMetadata {
   }
 
   factory ExportMetadata.google(Map row) => ExportMetadata(
-    taken: _date(row['photoTakenTime']) ?? _date(row['creationTime']),
+    taken: _date(row['photoTakenTime']),
+    added: _date(row['creationTime']),
     point: _geo(row['geoData']) ?? _geo(row['geoDataExif']),
     description: row['description'] is String
         ? row['description'] as String
@@ -121,19 +125,25 @@ class ExportIndex {
         }
         final data = ExportMetadata.google(json);
         final parent = path.substring(0, path.lastIndexOf('/') + 1);
-        final original = path
-            .substring(0, path.length - 5)
-            .replaceFirst(
-              RegExp(r'\.supplemental-metadata$', caseSensitive: false),
-              '',
-            );
+        // Takeout may shorten the supplemental suffix for long names, and
+        // puts duplicate numbers after that suffix rather than before .jpg.
+        final stem = path.substring(0, path.length - 5);
+        final number = RegExp(r'\(\d+\)$').firstMatch(stem)?[0] ?? '';
+        final base = stem.substring(0, stem.length - number.length);
+        final suffix = base.substring(base.lastIndexOf('.') + 1).toLowerCase();
+        final original =
+            suffix.isNotEmpty &&
+                'supplemental-metadata'.startsWith(suffix) &&
+                base.lastIndexOf('.') > parent.length
+            ? '${base.substring(0, base.lastIndexOf('.'))}$number'
+            : stem;
         _exact[original] = data;
         final numbered = original.replaceFirstMapped(
           RegExp(r'(\.[^.\/]+)(\(\d+\))$'),
           (m) => '${m[2]}${m[1]}',
         );
         if (numbered != original) _exact[numbered] = data;
-        if (json['title'] case final String title) {
+        if (json['title'] case final String title when number.isEmpty) {
           _alias('$parent$title', data);
         }
         return;

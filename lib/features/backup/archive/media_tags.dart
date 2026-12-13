@@ -8,6 +8,65 @@ import 'package:xml/xml.dart';
 
 import 'export_metadata.dart';
 
+/// Recover the camera clock when Takeout omitted the capture date or supplied
+/// the library upload time for both timestamps. Leave the original EXIF and
+/// its time zone intact; only the filesystem needs the UTC instant.
+DateTime? originalPhotoDate(File file) {
+  final ext = file.path.split('.').last.toLowerCase();
+  if (!const {'jpg', 'jpeg', 'png'}.contains(ext)) return null;
+  final stream = file.openSync();
+  try {
+    final header = stream.readSync(512 * 1024);
+    image.ExifData? exif;
+    if (ext == 'png') {
+      final view = ByteData.sublistView(header);
+      for (var offset = 8; offset + 12 <= header.length;) {
+        final end = offset + 12 + view.getUint32(offset);
+        if (end > header.length) break;
+        if (view.getUint32(offset + 4) == 0x65584966) {
+          // eXIf
+          exif = image.ExifData.fromInputBuffer(
+            image.InputBuffer(
+              Uint8List.sublistView(header, offset + 8, end - 4),
+            ),
+          );
+          break;
+        }
+        offset = end;
+      }
+    } else {
+      exif = image.decodeJpgExif(header);
+    }
+    if (exif == null) return null;
+    final tags = exif.exifIfd;
+    for (final (dateTag, zoneTag) in [(0x9003, 0x9011), (0x9004, 0x9012)]) {
+      final stamp = tags[dateTag]?.toString().trim() ?? '';
+      if (!RegExp(r'^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$').hasMatch(stamp)) {
+        continue;
+      }
+      final zone = tags[zoneTag]?.toString().trim() ?? '';
+      final offset = RegExp(r'^[+-]\d\d:\d\d$').hasMatch(zone) ? zone : 'Z';
+      final iso = stamp.replaceFirst(':', '-').replaceFirst(':', '-');
+      final clock = DateTime.tryParse('${iso}Z');
+      if (clock == null ||
+          clock.year < 1 ||
+          clock.toIso8601String().substring(0, 19) !=
+              iso.replaceFirst(' ', 'T')) {
+        continue;
+      }
+      return DateTime.tryParse('$iso$offset');
+    }
+    return null;
+  } on FileSystemException {
+    rethrow;
+  } on Object {
+    // Damaged or truncated optional metadata must not discard the photo.
+    return null;
+  } finally {
+    stream.closeSync();
+  }
+}
+
 /// Changes only locally extracted copies. Never decode/re-encode pixels or
 /// video samples. Unsupported containers get a standard XMP companion.
 bool writeMediaTags(File file, ExportMetadata data) {
