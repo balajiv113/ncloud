@@ -3,7 +3,24 @@
 /// The counts are everything the user needs to see: how much there is, how much
 /// is done, how much was already backed up, and how much went wrong.
 class SyncProgress {
-  String phase = '';
+  String _phase = '';
+  String get phase => _phase;
+  set phase(String value) {
+    if (value == _phase) return;
+    _phase = value;
+    if (value.isNotEmpty) note(value);
+  }
+
+  // Keep a bounded, filename-free record, including in saved worker state.
+  final List<Map<String, Object>> activity = [];
+  DateTime? lastChange;
+  int retrying = 0;
+  bool notificationsOff = false;
+  void note(String message) {
+    final now = lastChange = DateTime.now().toUtc();
+    if (activity.length == 40) activity.removeAt(0);
+    activity.add({'at': now.toIso8601String(), 'message': message});
+  }
 
   /// Files found on the device that the pair's rules allow.
   int found = 0;
@@ -166,6 +183,10 @@ class SyncProgress {
 
   void reset() {
     phase = '';
+    activity.clear();
+    retrying = 0;
+    notificationsOff = false;
+    lastChange = null;
     found = cloudChecked = toUpload = bytesTotal = transferred = bytesDone = 0;
     active.clear();
     alreadyBackedUp = recognised = moved = failed = blocked = conflicts = 0;
@@ -176,6 +197,9 @@ class SyncProgress {
   }
 
   Map<String, Object?> toJson() => {
+    'activity': List.of(activity),
+    'lastChange': lastChange?.toIso8601String(),
+    'retrying': retrying,
     'found': found,
     'cloudChecked': cloudChecked,
     'toUpload': toUpload,

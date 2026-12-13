@@ -15,7 +15,7 @@ Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
           'Delete ${files.length == 1 ? files.single.name : '${files.length} items'}?',
         ),
         content: const Text(
-          'This deletes the originals from your server, not just this view. Folder contents are included. Recovery depends on your server’s trash and retention settings.',
+          'This deletes the originals from your server, including folder contents. Phone originals are kept. Backup may upload them again. Recovery depends on your server’s trash settings.',
         ),
         actions: [
           TextButton(
@@ -24,7 +24,7 @@ Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            child: const Text('Delete from server'),
           ),
         ],
       ),
@@ -156,37 +156,55 @@ Future<void> fileActions(
         await c.organize([file], 'delete');
       }
     case 'details':
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(file.name, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 20),
-                SelectableText('/${file.path.join('/')}'),
-                const SizedBox(height: 12),
-                Text(
-                  file.isDirectory
-                      ? 'Folder'
-                      : '${file.contentType} · ${formatBytes(file.size)}',
-                ),
-                if (file.modified case final date?)
-                  Text(
-                    'Modified ${MaterialLocalizations.of(context).formatFullDate(date.toLocal())}',
-                  ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Timeline dates currently use file modification time, not EXIF capture time.',
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      await showFileDetails(context, c, file);
   }
+}
+
+Future<void> showFileDetails(
+  BuildContext context,
+  AppController c,
+  CloudFile file,
+) async {
+  final offline = file.isDirectory ? null : await c.offlineCopy(file);
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(file.name, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 20),
+            SelectableText('/${file.path.join('/')}'),
+            const SizedBox(height: 12),
+            Text(
+              file.isDirectory
+                  ? 'Folder'
+                  : '${file.contentType} · ${formatBytes(file.size)}',
+            ),
+            if (file.taken case final taken?)
+              Text(
+                'Captured ${MaterialLocalizations.of(context).formatFullDate(taken.toLocal())} · ${TimeOfDay.fromDateTime(taken.toLocal()).format(context)}',
+              ),
+            if (file.modified case final date?)
+              Text(
+                'Modified ${MaterialLocalizations.of(context).formatFullDate(date.toLocal())}',
+              ),
+            const SizedBox(height: 12),
+            if (!file.isDirectory)
+              Text(
+                offline == null
+                    ? 'Nextcloud · not saved offline'
+                    : 'Nextcloud · saved offline',
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

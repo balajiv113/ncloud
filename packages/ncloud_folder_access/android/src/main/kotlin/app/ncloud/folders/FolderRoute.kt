@@ -4,6 +4,7 @@ internal fun folderRoute(method: String, hasActivity: Boolean): String = when (m
     "pick" -> if (hasActivity) "pick" else "headless_picker"
     "conditions" -> "conditions"
     "workerNotification" -> "workerNotification"
+    "backupNotification" -> "backupNotification"
     "mediaAccess" -> "mediaAccess"
     "mediaRequest" -> if (hasActivity) "mediaRequest" else "headless_picker"
     "mediaList", "mediaExport", "mediaOriginal", "mediaImage", "mediaPlayable" -> "mediaTransfer"

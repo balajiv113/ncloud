@@ -4,6 +4,7 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../platform/sync_background.dart';
+import '../platform/backup_notifications.dart';
 import 'dart:io';
 
 import '../archive/archive_upload.dart';
@@ -51,6 +52,7 @@ class SyncRunner {
     this.headless = false,
     this.prepareExecution,
     this.onBackgroundPause,
+    this.notifications,
     this.signedInAccount,
   }) : progress = progress ?? SyncProgress();
 
@@ -66,6 +68,7 @@ class SyncRunner {
   /// Android's upload service, which keeps a foreground run alive in the
   /// background. Null where there is none, as on iOS and for headless runs.
   final SyncBackground? backgroundService;
+  final BackupNotifications? notifications;
 
   /// Whether the app is in the foreground; a run stops when it is not, unless
   /// it is [headless] or Android's upload service keeps it alive.
@@ -173,19 +176,28 @@ class SyncRunner {
         if (!locked) {
           throw StateError('Another manual or scheduled backup is running.');
         }
+        progress.note('Backup started');
         await journal.writeState(pair.id, {
+          ...progress.toJson(),
+          'phase': 'Starting backup',
           'status': 'running',
           'started': DateTime.now().toUtc().toIso8601String(),
           'finished': null,
           'error': null,
-          'transferred': 0,
+          'errorCode': null,
           'cancel': false,
         });
         await prepareExecution?.call();
         await _skipCoveredFolders(pair);
         final service = backgroundService;
         _backgroundRequested =
-            !headless && service != null && await service.permission();
+            !headless &&
+            service != null &&
+            await service.permission(request: service is NativeSyncBackground);
+        if (!headless && service != null && !_backgroundRequested) {
+          progress.note('Notifications off · keep the app open during backup');
+          progress.notificationsOff = true;
+        }
         if (_backgroundRequested) {
           await service!.start((reason) {
             backgroundReason = reason;
@@ -194,6 +206,7 @@ class SyncRunner {
           });
           _backgroundActive = true;
         }
+        _check(pair);
         final route = routeOf(pair);
         if (route == BackupRoute.accountToAccount) {
           await _transferAccountToAccount(session, pair);
@@ -208,7 +221,10 @@ class SyncRunner {
             journal: journal,
             progress: progress,
             check: _check,
-            onChanged: onChanged,
+            onChanged: () {
+              onChanged();
+              notifications?.update(progress);
+            },
             maxUploads: AdaptiveLimit.deviceMax,
             prefetch: 3,
           ).run(session, pair);
@@ -221,11 +237,14 @@ class SyncRunner {
                   '${progress.problems == 1 ? 'file' : 'files'} could not be '
                   'backed up';
       } on SyncStopped {
+        _stop = true;
         progress.phase = 'Paused · completed transfers are saved';
         error = backgroundReason;
       } on Object catch (e) {
         final described = describeSyncError(e, phase: progress.phase);
-        errorCode = described.code;
+        errorCode = e is CloudException && e.statusCode == 401
+            ? 'reconnect'
+            : described.code;
         error = described.message;
         progress.phase = 'Needs attention';
       } finally {
@@ -233,6 +252,7 @@ class SyncRunner {
         if (locked) {
           try {
             state = await _settle(pair);
+            notifications?.finish(progress, error: error, stopped: _stop);
           } finally {
             await runLock.release(pair.account);
           }
@@ -315,6 +335,9 @@ class SyncRunner {
 
   /// Records how the run ended and reads the state back.
   Future<Map<String, dynamic>> _settle(FolderPair pair) async {
+    progress.note(
+      '${progress.transferred} uploaded · ${progress.alreadyBackedUp + progress.recognised + progress.moved} already saved · ${progress.problems} need attention',
+    );
     // The reason a file could not be backed up, for the first line on screen.
     final firstFailure = progress.problems == 0
         ? null

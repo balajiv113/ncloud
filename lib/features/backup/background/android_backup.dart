@@ -61,6 +61,8 @@ void backupDispatcher() {
         return true;
       }
       final onChange = task == backupChangeTask;
+      final pairId = data!['pairId'] as String;
+      final notificationId = AndroidBackupScheduler.notificationId(pairId);
       final journal = SyncJournal();
       final client = createCloudBackend();
       runner = ScheduledBackupRunner(
@@ -68,14 +70,14 @@ void backupDispatcher() {
         client: client,
         closeClient: client.close,
         lock: NativeSyncRunLock(),
-        prepareExecution: () => NativeFolderAccess().requireWorkerNotification(
-          AndroidBackupScheduler.notificationId(data!['pairId'] as String),
-        ),
+        notificationId: notificationId,
+        prepareExecution: () =>
+            NativeFolderAccess().requireWorkerNotification(notificationId),
         readAccount: () => SecureSessionStore().readSession(client),
       );
       try {
         return await runner!.run(
-          data!['pairId'] as String,
+          pairId,
           data['revision'] as String,
           onChange: onChange,
         );
@@ -83,7 +85,7 @@ void backupDispatcher() {
         // A content trigger fires once, so it is set again for the next change,
         // as long as this backup still asks for it.
         if (onChange) {
-          final pair = await journal.pair(data!['pairId'] as String);
+          final pair = await journal.pair(pairId);
           if (pair != null &&
               pair.revision == data['revision'] &&
               pair.schedule?.onNewPhotos == true) {

@@ -405,6 +405,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   final Map<String, Future<CloudFile?>> _covers = {};
 
   bool get connected => account != null;
+  bool get needsReconnect => _browser.needsReconnect;
   bool offerBackup = false;
   void dismissBackupOffer() {
     if (!offerBackup) return;
@@ -455,6 +456,29 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Saves a newly accepted account and prepares its library.
   Future<void> _signedIn(Account result) async {
+    final current = account;
+    if (current != null) {
+      if (!current.sameOwner(result)) {
+        throw const CloudException(
+          'Choose the same Nextcloud account to reconnect. Your saved login has not changed.',
+        );
+      }
+      if (busy || _services.createdBackup?.busy == true) {
+        throw const CloudException(
+          'Finish or pause the current transfer before reconnecting.',
+        );
+      }
+      final updated = current.photoRoot == null
+          ? result
+          : result.withPhotoRoot(current.photoRoot!);
+      await store.write(updated.encode());
+      account = updated;
+      _browser.needsReconnect = false;
+      notice = null;
+      notifyListeners();
+      unawaited(load());
+      return;
+    }
     await store.write(result.encode());
     account = result;
     offerBackup = true;
@@ -530,7 +554,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   }
 
   Future<void> signOut() async {
-    if (busy || _session.saving) return;
+    if (busy || signingIn || _session.saving) return;
     busy = true;
     error = null;
     notifyListeners();

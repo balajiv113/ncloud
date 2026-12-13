@@ -73,6 +73,25 @@ class RemovalPlan {
       kept.where((k) => k.reason == reason).length;
 
   bool get isEmpty => removable.isEmpty;
+
+  /// Keep every component of a Live Photo together when filtering by age.
+  RemovalPlan olderThan(DateTime cutoff) {
+    bool recent(RemovableFile f) =>
+        f.entry.modified <= 0 ||
+        f.entry.modified >= cutoff.millisecondsSinceEpoch;
+    final protected = {
+      for (final file in removable)
+        if (recent(file) && file.entry.id != null) file.entry.id,
+    };
+    return RemovalPlan(
+      target: target,
+      kept: kept,
+      removable: [
+        for (final file in removable)
+          if (!recent(file) && !protected.contains(file.entry.id)) file,
+      ],
+    );
+  }
 }
 
 /// The outcome of removing, which may have stopped early.
@@ -227,11 +246,15 @@ Future<RemovalPlan> verify({
     // The revision is the quick proof. A file that was moved, or touched by
     // the server, has a new one, so its checksum is compared instead: the same
     // checksum is the same file.
-    if (_bare(onServer.etag) != _bare(parts.first)) {
+    if (pair.trustNameSize ||
+        _bare(parts.first).isEmpty ||
+        _bare(onServer.etag) != _bare(parts.first)) {
       final why = await _checksumProblem(client, session, pair, receipt);
       if (why != null) {
         reasons[key] = KeepReason.notOnServer;
-        details[key] = 'the server revision differs and $why';
+        details[key] = pair.trustNameSize
+            ? 'Content could not be confirmed: $why'
+            : 'the server revision differs and $why';
         continue;
       }
     }
@@ -319,7 +342,10 @@ Future<RemovalResult> removeFromPhone({
     final again = <({List<String> path, DeviceEntry entry})>[];
     for (final f in batch) {
       final entry = byName[f.path.last];
-      if (entry != null) again.add((path: f.path, entry: entry));
+      if (entry != null &&
+          entry.version == f.entry.version &&
+          entry.id == f.entry.id)
+        again.add((path: f.path, entry: entry));
     }
     final checked = await verify(
       client: client,

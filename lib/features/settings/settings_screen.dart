@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
+import '../account/login_screen.dart';
 import '../../diagnostics.dart';
 import '../backup/ui/folder_backup_screen.dart';
 import '../phone/phone_photos_tile.dart';
@@ -33,6 +34,13 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(controller.account?.serverLabel ?? ''),
+                  TextButton.icon(
+                    onPressed: controller.busy || controller.signingIn
+                        ? null
+                        : () => reconnect(context, controller),
+                    icon: const Icon(Icons.sync),
+                    label: const Text('Reconnect'),
+                  ),
                 ],
               ),
             ),

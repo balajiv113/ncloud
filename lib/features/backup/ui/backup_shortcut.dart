@@ -6,8 +6,13 @@ import 'folder_backup_screen.dart';
 
 /// Only this strip listens to transfer progress, not the entire photo grid.
 class BackupShortcut extends StatelessWidget {
-  const BackupShortcut({super.key, required this.controller});
+  const BackupShortcut({
+    super.key,
+    required this.controller,
+    this.compact = false,
+  });
   final AppController controller;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +44,18 @@ class BackupShortcut extends StatelessWidget {
         );
         final empty = sync.pairs.isEmpty;
         final offer = controller.offerBackup && empty && !problem;
+        final checking =
+            progress != null &&
+            (sync.activeId != null ? sync.phase : running?['phase']) ==
+                'Checking cloud copies';
+        final checked = sync.activeId != null
+            ? sync.progress.cloudChecked
+            : running?['cloudChecked'] as int? ?? 0;
         final (icon, title) = switch (progress) {
+          final p? when checking => (
+            Icons.cloud_sync_outlined,
+            'Checking ${formatCount(checked)} of ${formatCount(p.toUpload)}',
+          ),
           final p? => (
             Icons.cloud_upload_outlined,
             ['Backing up', ?p.percent].join(' · '),
@@ -64,6 +80,37 @@ class BackupShortcut extends StatelessWidget {
           );
         }
 
+        if (compact) {
+          return IconButton(
+            tooltip: title,
+            onPressed: open,
+            icon: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (progress != null)
+                  SizedBox.square(
+                    dimension: 32,
+                    child: ExcludeSemantics(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        value: checking && progress.toUpload > 0
+                            ? (checked / progress.toUpload).clamp(0, 1)
+                            : progress.fraction,
+                      ),
+                    ),
+                  ),
+                Icon(
+                  icon,
+                  size: progress == null ? 24 : 18,
+                  color: problem && progress == null
+                      ? colors.error
+                      : colors.primary,
+                ),
+              ],
+            ),
+          );
+        }
+        if (!offer && !problem && !paused) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: Material(

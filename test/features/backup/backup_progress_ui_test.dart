@@ -229,6 +229,9 @@ void main() {
       await show(tester);
       expect(find.textContaining('3,206 of 12,460'), findsWidgets);
       // The file in hand has its own row, with how far it has got.
+      expect(find.text('IMG_2031.jpg'), findsNothing);
+      await tester.tap(find.text('View activity'));
+      await tester.pumpAndSettle();
       expect(find.text('IMG_2031.jpg'), findsOneWidget);
       expect(find.text('Uploading 40% · 39 KB of 98 KB'), findsOneWidget);
       expect(find.text('Uploading 1'), findsOneWidget);
@@ -263,7 +266,10 @@ void main() {
       sync.activeId = 'p';
       sync.progress.phase = 'Reading selected device folder';
       await show(tester);
-      expect(find.text('Reading selected device folder'), findsOneWidget);
+      expect(
+        find.textContaining('Reading selected device folder'),
+        findsOneWidget,
+      );
       final bar = tester.widget<LinearProgressIndicator>(
         find.byType(LinearProgressIndicator).first,
       );
@@ -517,7 +523,10 @@ void main() {
       await tester.tap(find.text('Move 3 to the trash'));
       await tester.pumpAndSettle();
       expect(find.text('Move 3 files to the trash?'), findsOneWidget);
-      expect(find.textContaining('30 days'), findsOneWidget);
+      expect(
+        find.textContaining('Storage may not be reclaimed'),
+        findsOneWidget,
+      );
       expect(sync.removed, isNull, reason: 'nothing happens before the yes');
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();

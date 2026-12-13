@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app_controller.dart';
+import '../../features/account/login_screen.dart';
 import '../../features/albums/album_entries.dart';
 import '../browse_target.dart';
 import '../../features/timeline/change_monitor.dart';
@@ -538,6 +539,14 @@ class _AppShellState extends State<AppShell>
                             ),
                             slivers: [
                               LibraryAppBar(
+                                backup:
+                                    c.destination == Destination.timeline &&
+                                        (Platform.isAndroid || Platform.isIOS)
+                                    ? BackupShortcut(
+                                        controller: c,
+                                        compact: true,
+                                      )
+                                    : null,
                                 title: _view.selecting
                                     ? '${_view.selected.length} selected'
                                     : title,
@@ -612,6 +621,15 @@ class _AppShellState extends State<AppShell>
                                           c.loading || c.loadingMore || c.busy
                                           ? null
                                           : c.load,
+                                    ),
+                                  ),
+                                ),
+                              if (c.needsReconnect)
+                                SliverToBoxAdapter(
+                                  child: Center(
+                                    child: FilledButton(
+                                      onPressed: () => reconnect(context, c),
+                                      child: const Text('Reconnect Nextcloud'),
                                     ),
                                   ),
                                 ),

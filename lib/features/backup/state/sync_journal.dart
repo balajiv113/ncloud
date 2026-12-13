@@ -120,22 +120,31 @@ class SyncJournal {
               .cast<String, dynamic>();
   }
 
-  Future<void> writeState(String id, Map<String, dynamic> changes) async =>
-      (await db).transaction((txn) async {
-        final rows = await txn.query(
-          'run_state',
-          where: 'pair=?',
-          whereArgs: [id],
-        );
-        final old = rows.isEmpty
-            ? <String, dynamic>{}
-            : (jsonDecode(rows.single['payload'] as String) as Map)
-                  .cast<String, dynamic>();
-        await txn.insert('run_state', {
-          'pair': id,
-          'payload': jsonEncode({...old, ...changes}),
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-      });
+  Future<void> writeState(
+    String id,
+    Map<String, dynamic> changes,
+  ) async => (await db).transaction((txn) async {
+    final rows = await txn.query('run_state', where: 'pair=?', whereArgs: [id]);
+    final old = rows.isEmpty
+        ? <String, dynamic>{}
+        : (jsonDecode(rows.single['payload'] as String) as Map)
+              .cast<String, dynamic>();
+    if (changes['started'] != null && old['finished'] != null) {
+      final previous = <Object?>[
+        {
+          'at': old['finished'],
+          'message':
+              'Previous run: ${old['status']} · ${old['transferred'] ?? 0} uploaded',
+        },
+        ...?old['history'] as List?,
+      ];
+      old['history'] = previous.take(12).toList();
+    }
+    await txn.insert('run_state', {
+      'pair': id,
+      'payload': jsonEncode({...old, ...changes}),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  });
 
   Future<void> completed(String id, DateTime time) async =>
       (await db).transaction((txn) async {
@@ -180,6 +189,7 @@ class SyncJournal {
       'payload': jsonEncode(pair.toJson()),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     if (replacing != null && replacing.id != pair.id) {
+      await txn.delete('run_state', where: 'pair=?', whereArgs: [replacing.id]);
       await txn.delete('receipts', where: 'pair=?', whereArgs: [replacing.id]);
       await txn.delete('failures', where: 'pair=?', whereArgs: [replacing.id]);
       await txn.delete('pairs', where: 'id=?', whereArgs: [replacing.id]);

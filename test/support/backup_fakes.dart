@@ -21,6 +21,8 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
   bool dropFingerprints = false;
 
   int listings = 0;
+  int checksumListings = 0;
+  Future<void> Function()? beforeDownload;
   int entriesListed = 0;
   int stats = 0;
   int uploads = 0;
@@ -40,6 +42,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
     Account account,
     List<String> path,
   ) async {
+    checksumListings++;
     final prefix = path.isEmpty ? '' : '${path.join('/')}/';
     return ChecksumListing(
       revision: 'rev',
@@ -161,6 +164,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
     String? expectedRevision,
   }) async {
     downloads++;
+    await beforeDownload?.call();
     final value = files[file.path.join('/')];
     if (value == null) throw const CloudException('gone', statusCode: 404);
     return CloudDownload(file, Stream.value(value.bytes));

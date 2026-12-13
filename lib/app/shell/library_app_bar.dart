@@ -19,6 +19,7 @@ class LibraryAppBar extends StatelessWidget {
     required this.onToggleSearch,
     required this.onViewOptions,
     required this.onSettings,
+    this.backup,
   });
 
   /// Text shown when not searching: the selection count, a nested view's
@@ -39,6 +40,7 @@ class LibraryAppBar extends StatelessWidget {
   final VoidCallback onToggleSearch;
   final VoidCallback onViewOptions;
   final VoidCallback onSettings;
+  final Widget? backup;
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +95,8 @@ class LibraryAppBar extends StatelessWidget {
             onPressed: onViewOptions,
             icon: const Icon(Icons.tune_rounded),
           ),
-          if (showSettings)
+          if (!searching && backup != null) backup!,
+          if (showSettings && !searching)
             IconButton(
               tooltip: 'Settings',
               onPressed: onSettings,

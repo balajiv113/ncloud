@@ -4,16 +4,49 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/app_controller.dart';
 import '../../core/ui/messages.dart';
 
+Future<void> reconnect(BuildContext context, AppController controller) async {
+  final previous = controller.account;
+  if (previous == null || controller.signingIn) return;
+  await Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          if (!controller.signingIn &&
+              !identical(controller.account, previous)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (context.mounted && ModalRoute.of(context)?.isCurrent == true)
+                Navigator.pop(context);
+            });
+          }
+          return PopScope(
+            canPop: !controller.signingIn,
+            child: LoginScreen(controller: controller, reconnecting: true),
+          );
+        },
+      ),
+    ),
+  );
+}
+
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.controller});
+  const LoginScreen({
+    super.key,
+    required this.controller,
+    this.reconnecting = false,
+  });
   final AppController controller;
+  final bool reconnecting;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _server = TextEditingController();
+  late final _server = TextEditingController(
+    text: widget.reconnecting ? widget.controller.account?.serverLabel : null,
+  );
   final _user = TextEditingController();
   final _password = TextEditingController();
   bool _browser = true;
@@ -53,6 +86,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final c = widget.controller;
     final theme = Theme.of(context);
     return Scaffold(
+      appBar: widget.reconnecting
+          ? AppBar(automaticallyImplyLeading: !c.signingIn)
+          : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -83,7 +119,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   Semantics(
                     header: true,
                     child: Text(
-                      'Sign in to Nextcloud',
+                      widget.reconnecting
+                          ? 'Reconnect Nextcloud'
+                          : 'Sign in to Nextcloud',
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: -.8,
@@ -92,7 +130,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    'Enter your server address, then approve access in your browser.',
+                    widget.reconnecting
+                        ? 'Sign in again as ${c.account?.displayName}. Your backups, photo source and offline files stay on this device.'
+                        : 'Enter your server address, then approve access in your browser.',
                     style: theme.textTheme.bodyLarge?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -107,6 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                   TextField(
                     controller: _server,
+                    readOnly: widget.reconnecting,
                     enabled: !c.signingIn,
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.go,

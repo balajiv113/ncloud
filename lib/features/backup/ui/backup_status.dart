@@ -158,7 +158,10 @@ class BackupNumbers {
     int number(String key) => (state?[key] as num?)?.toInt() ?? 0;
     final toUpload = number('toUpload');
     final settled =
-        number('transferred') + number('recognised') + number('failed');
+        number('transferred') +
+        number('recognised') +
+        number('moved') +
+        number('failed');
     return BackupNumbers(
       found: number('found'),
       toUpload: toUpload,

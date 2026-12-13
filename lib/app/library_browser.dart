@@ -77,6 +77,7 @@ class LibraryBrowser {
 
   /// True while showing locally cached results that are being refreshed.
   bool refreshing = false;
+  bool needsReconnect = false;
   bool loading = false;
   bool loadingMore = false;
   bool hasMore = false;
@@ -163,6 +164,7 @@ class LibraryBrowser {
 
   /// Forgets everything about the signed-in account.
   void reset() {
+    needsReconnect = false;
     _loadVersion++;
     forgetChangeTracking();
     _libraryFiles = [];
@@ -256,7 +258,10 @@ class LibraryBrowser {
       if (!loaded || !_isCurrent(run)) return;
       await _publishListing(listing, run.listingKey);
     } catch (e) {
-      if (run.version == _loadVersion) host.error = errorMessage(e);
+      if (run.version == _loadVersion) {
+        needsReconnect = e is CloudException && e.statusCode == 401;
+        host.error = errorMessage(e);
+      }
     } finally {
       if (run.version == _loadVersion) {
         loading = false;
@@ -282,6 +287,7 @@ class LibraryBrowser {
     loadingMore = false;
     hasMore = false;
     host.error = null;
+    needsReconnect = false;
     if (!keepItems) _activeListing = _listings[run.listingKey];
     _timelineChanges = null;
     _dayRequests.clear();
