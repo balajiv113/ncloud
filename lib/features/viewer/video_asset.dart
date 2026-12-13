@@ -14,6 +14,19 @@ import '../phone/phone_tile.dart';
 const _skip = Duration(seconds: 10);
 const _speeds = [0.5, 1.0, 1.5, 2.0];
 
+enum PlaybackControl { replay, buffering, pause, play }
+
+PlaybackControl playbackControl(VideoPlayerValue value) {
+  // Seeking to the final frame can leave the native buffering flag set.
+  // Completion may also arrive before the last position update.
+  if (value.isCompleted ||
+      (value.duration > Duration.zero && value.position >= value.duration)) {
+    return PlaybackControl.replay;
+  }
+  if (!value.isPlaying) return PlaybackControl.play;
+  return value.isBuffering ? PlaybackControl.buffering : PlaybackControl.pause;
+}
+
 String formatPlaybackTime(Duration value) {
   final h = value.inHours;
   final m = value.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -240,15 +253,16 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     }
   }
 
-  bool _ended(VideoPlayerValue value) =>
-      value.duration > Duration.zero &&
-      value.position >= value.duration &&
-      !value.isPlaying;
-
   Future<void> _togglePlay(VideoPlayerController player) async {
     final value = player.value;
-    if (value.isPlaying) return player.pause();
-    if (_ended(value)) await player.seekTo(Duration.zero);
+    if (playbackControl(value) == PlaybackControl.replay) {
+      await player.seekTo(Duration.zero);
+      if (!mounted || !widget.active || !_foreground || player != _player) {
+        return;
+      }
+    } else if (value.isPlaying) {
+      return player.pause();
+    }
     await player.play();
   }
 
@@ -302,8 +316,12 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
       valueListenable: player,
       builder: (context, value, _) {
         if (value.hasError) return _poster();
+        final control = playbackControl(value);
         final showControls =
-            widget.controlsVisible || !value.isPlaying || _dragging != null;
+            widget.controlsVisible ||
+            !value.isPlaying ||
+            control == PlaybackControl.replay ||
+            _dragging != null;
         return LayoutBuilder(
           builder: (context, box) => Stack(
             alignment: Alignment.center,
@@ -323,7 +341,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                 ),
               ),
               if (_skipDirection != 0) _skipIndicator(),
-              if (value.isBuffering)
+              if (control == PlaybackControl.buffering)
                 const IgnorePointer(
                   child: CircularProgressIndicator(
                     color: Colors.white,
@@ -331,7 +349,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                   ),
                 )
               else if (showControls)
-                _centerButton(player, value),
+                _centerButton(player, control),
               if (showControls) _controlBar(player, value),
             ],
           ),
@@ -340,8 +358,8 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     );
   }
 
-  Widget _centerButton(VideoPlayerController player, VideoPlayerValue value) {
-    final ended = _ended(value);
+  Widget _centerButton(VideoPlayerController player, PlaybackControl control) {
+    final ended = control == PlaybackControl.replay;
     return IconButton.filled(
       key: const ValueKey('video-toggle'),
       iconSize: 44,
@@ -351,14 +369,14 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
       ),
       tooltip: ended
           ? 'Replay video'
-          : value.isPlaying
+          : control == PlaybackControl.pause
           ? 'Pause video'
           : 'Play video',
       onPressed: widget.active ? () => _togglePlay(player) : null,
       icon: Icon(
         ended
             ? Icons.replay_rounded
-            : value.isPlaying
+            : control == PlaybackControl.pause
             ? Icons.pause_rounded
             : Icons.play_arrow_rounded,
       ),
