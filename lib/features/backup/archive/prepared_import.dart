@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:path_provider/path_provider.dart';
 
 import '../platform/folder_access.dart';
@@ -22,7 +23,8 @@ typedef ImportReport = ({
 /// The only files exposed to SyncEngine are the prepared originals and, for
 /// formats without a lossless tag writer, their generated XMP companions.
 class PreparedImport implements FolderAccess {
-  PreparedImport(this.id, {this.base});
+  PreparedImport(this.id, {this.base, this.device});
+  final FolderAccess? device;
   final String id;
   final Directory? base;
   static const prefix = 'prepared-import:';
@@ -156,40 +158,47 @@ class PreparedImport implements FolderAccess {
       progress.send((0, media.length));
       void prepare(ArchiveFile entry, String path) {
         final parts = _parts(path);
-        final section = parts.indexWhere(
-          (p) =>
-              p.toLowerCase() ==
-              (kind == ExportKind.googlePhotos ? 'google photos' : 'memories'),
-        );
+        // Match sidecars using the full export path before flattening.
         final data = index.lookup(path);
         final date = data?.taken ?? entry.lastModDateTime;
-        final relative = section < 0 ? parts : parts.sublist(section + 1);
-        final parent = Directory(
-          [folder.path, ...relative.take(relative.length - 1)].join('/'),
-        )..createSync(recursive: true);
         final name = parts.last;
         final dot = name.lastIndexOf('.');
-        var target = File('${parent.path}/$name');
+        final collisions = <File>[];
+        var target = File('${folder.path}/$name');
         for (var n = 2; target.existsSync(); n++) {
+          collisions.add(target);
           target = File(
-            '${parent.path}/${name.substring(0, dot)} ($n)${name.substring(dot)}',
+            '${folder.path}/${name.substring(0, dot)} ($n)${name.substring(dot)}',
           );
         }
         _write(entry, target);
-        if (data != null &&
+        final tagged =
+            data != null &&
             (data.taken != null ||
                 data.point != null ||
-                data.description?.isNotEmpty == true)) {
-          if (data.taken != null) dates++;
-          if (data.point != null) locations++;
-          if (!writeMediaTags(target, data)) {
-            final sidecar = File('${target.path}.xmp')
-              ..writeAsStringSync(metadataXmp(data));
-            sidecar.setLastModifiedSync(date);
-            companions++;
+                data.description?.isNotEmpty == true);
+        final xmp = tagged && !writeMediaTags(target, data)
+            ? metadataXmp(data)
+            : null;
+        // Takeout often repeats an album photo in a year folder. Only merge
+        // copies when their prepared contents and companion metadata agree.
+        for (final other in collisions) {
+          final companion = File('${other.path}.xmp');
+          if ((companion.existsSync() ? companion.readAsStringSync() : null) ==
+                  xmp &&
+              _identicalFiles(other, target)) {
+            target.deleteSync();
+            return;
           }
-        } else {
-          unmatched++;
+        }
+        if (data?.taken != null) dates++;
+        if (data?.point != null) locations++;
+        if (!tagged) unmatched++;
+        if (xmp != null) {
+          File('${target.path}.xmp')
+            ..writeAsStringSync(xmp)
+            ..setLastModifiedSync(date);
+          companions++;
         }
         target.setLastModifiedSync(date);
         files++;
@@ -250,6 +259,25 @@ class PreparedImport implements FolderAccess {
       for (final input in inputs) {
         input.closeSync();
       }
+    }
+  }
+
+  static bool _identicalFiles(File a, File b) {
+    final length = a.lengthSync();
+    if (length != b.lengthSync()) return false;
+    final first = a.openSync();
+    RandomAccessFile? second;
+    try {
+      second = b.openSync();
+      while (first.positionSync() < length) {
+        if (!listEquals(first.readSync(65536), second.readSync(65536))) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      first.closeSync();
+      second?.closeSync();
     }
   }
 
@@ -329,8 +357,7 @@ class PreparedImport implements FolderAccess {
   }
 
   @override
-  Future<SyncConditions> conditions() async =>
-      const SyncConditions(wifi: true, charging: false);
+  Future<SyncConditions> conditions() => device!.conditions();
   @override
   Future<DeviceFolder?> pick() => throw UnsupportedError('Read-only import');
   @override

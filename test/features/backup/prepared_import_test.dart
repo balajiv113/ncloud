@@ -75,16 +75,17 @@ void main() {
           'description': 'Travel',
         }),
       });
-      final rule = await sync.prepareExport(ExportKind.googlePhotos, [
-        first,
-        second,
-      ]);
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [first, second],
+        destination: const ['Photos', 'Vacation'],
+      );
       final preview = await sync.preview(rule);
       expect(preview.toUpload, 1);
       expect(preview.oldest!.toUtc(), taken);
       expect(server.uploads, 0);
       final dir = await PreparedImport(rule.id, base: base).directory();
-      final file = File('${dir.path}/files/Trips/photo.jpg');
+      final file = File('${dir.path}/files/photo.jpg');
       final tags = image.decodeJpgExif(await file.readAsBytes())!;
       expect(tags.imageIfd.orientation, 6);
       expect(tags.imageIfd.imageDescription, 'Travel');
@@ -94,11 +95,7 @@ void main() {
       expect(tags.gpsIfd[6]!.toDouble(), 25);
       await sync.run(rule);
       expect(sync.error, isNull);
-      expect(server.uploadLog.single.path, [
-        ...rule.cloudRoot,
-        'Trips',
-        'photo.jpg',
-      ]);
+      expect(server.uploadLog.single.path, ['Photos', 'Vacation', 'photo.jpg']);
       expect(server.uploadLog.single.modified!.toUtc(), taken);
       await sync.run((await sync.journal.pair(rule.id))!);
       expect(server.uploads, 1);
@@ -132,7 +129,9 @@ void main() {
         }),
         'html/icon.png': [1, 2],
       });
-      final rule = await sync.prepareExport(ExportKind.snapchat, [zipPath]);
+      final rule = await sync.prepareExport(ExportKind.snapchat, [
+        zipPath,
+      ], destination: const []);
       await sync.run(rule);
       expect(server.uploadLog.single.modified!.toUtc(), taken);
       final tags = image.decodeJpgExif(
@@ -153,7 +152,9 @@ void main() {
         {'../outside.jpg': jpeg},
       ]) {
         await expectLater(
-          sync.prepareExport(ExportKind.snapchat, [zip('invalid', entries)]),
+          sync.prepareExport(ExportKind.snapchat, [
+            zip('invalid', entries),
+          ], destination: const []),
           throwsA(isA<FormatException>()),
         );
       }
@@ -182,7 +183,11 @@ void main() {
           ],
         }),
       });
-      final rule = await sync.prepareExport(ExportKind.snapchat, [outer]);
+      final rule = await sync.prepareExport(
+        ExportKind.snapchat,
+        [outer],
+        destination: const ['Memories'],
+      );
       await sync.run(rule);
       expect(server.uploadLog, hasLength(4));
       for (final file in server.uploadLog) {
@@ -193,6 +198,31 @@ void main() {
               : taken.add(const Duration(days: 1)),
         );
       }
+    },
+  );
+
+  test(
+    'flattening merges identical year copies and preserves different same-name photos',
+    () async {
+      final path = zip('years', {
+        'Takeout/Google Photos/Photos from 2021/a.jpg': jpeg,
+        'Takeout/Google Photos/Trips/a.jpg': jpeg,
+        'Takeout/Google Photos/Photos from 2022/a.jpg': image.encodeJpg(
+          image.Image(width: 24, height: 24),
+        ),
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      final saved = (await sync.journal.pair(rule.id))!;
+      expect(saved.cloudRoot, ['Backup']);
+      await sync.run(saved);
+      expect(
+        server.uploadLog.map((e) => e.path.join('/')),
+        unorderedEquals(['Backup/a.jpg', 'Backup/a (2).jpg']),
+      );
     },
   );
 

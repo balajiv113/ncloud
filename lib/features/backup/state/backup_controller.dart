@@ -489,7 +489,15 @@ class BackupController extends ChangeNotifier {
 
   /// Prepare the complete import before publishing a rule. No server writes
   /// are made until the user accepts the standard backup preview.
-  Future<FolderPair> prepareExport(ExportKind kind, List<String> paths) async {
+  Future<FolderPair> prepareExport(
+    ExportKind kind,
+    List<String> paths, {
+    required List<String> destination,
+    bool wifiOnly = true,
+    bool trustNameSize = false,
+    SyncRules rules = const SyncRules.all(),
+  }) async {
+    checkSyncPath(destination);
     if (busy || !loaded) {
       throw StateError('Wait for the current backup to finish.');
     }
@@ -524,8 +532,11 @@ class BackupController extends ChangeNotifier {
         account: owner,
         name: name,
         folder: DeviceFolder(token, name, token),
-        remote: const ['Imports'],
-        wifiOnly: false,
+        remote: List.unmodifiable(destination),
+        directDestination: true,
+        wifiOnly: wifiOnly,
+        trustNameSize: trustNameSize,
+        rules: rules,
         revision: newBackupId(),
       );
       final summary = [
@@ -956,7 +967,7 @@ class BackupController extends ChangeNotifier {
   }
 
   FolderAccess _sourceAccess(FolderPair pair) => PreparedImport.matches(pair)
-      ? PreparedImport(pair.id, base: importBase)
+      ? PreparedImport(pair.id, base: importBase, device: access)
       : access;
 
   /// Where each file [pair] covers stands, without doing anything: on the

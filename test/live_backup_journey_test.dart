@@ -143,11 +143,15 @@ void main() {
       try {
         for (final kind in ExportKind.values) {
           final name = '${pair.remote.single}-${kind.name}.jpg';
-          final photo = image.encodeJpg(image.Image(width: 12, height: 8));
+          // Both imports share a destination. Use different images so the
+          // folder engine doesn't recognize the second as a renamed copy.
+          final photo = image.encodeJpg(
+            image.Image(width: 12 + kind.index, height: 8),
+          );
           final google = kind == ExportKind.googlePhotos;
           final path = google
-              ? 'Takeout/Google Photos/$name'
-              : 'memories/$name';
+              ? 'Takeout/Google Photos/Photos from 2023/$name'
+              : 'memories/2023/$name';
           final metadata = utf8.encode(
             jsonEncode(
               google
@@ -177,7 +181,10 @@ void main() {
             );
           final source = File('${root.path}/${kind.name}.zip')
             ..writeAsBytesSync(ZipEncoder().encode(archive));
-          final rule = await imports.prepareExport(kind, [source.path]);
+          final rule = await imports.prepareExport(kind, [
+            source.path,
+          ], destination: pair.remote);
+          expect(rule.cloudRoot, pair.remote);
           expect((await imports.preview(rule)).toUpload, 1);
           await imports.run(rule);
           expect(imports.error, isNull);

@@ -1,4 +1,5 @@
 import 'package:ncloud/features/backup/background/backup_scheduler.dart';
+import 'package:ncloud/features/backup/archive/export_metadata.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ncloud/app/app_controller.dart';
@@ -147,6 +148,60 @@ void main() {
   }
 
   tearDown(() => app.dispose());
+
+  testWidgets(
+    'import setup requires a destination and returns the selected backup options on iOS',
+    (tester) async {
+      setup(ios: true);
+      ImportOptions? options;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  options = await Navigator.of(context).push<ImportOptions>(
+                    MaterialPageRoute(
+                      builder: (_) => BackupSetupScreen(
+                        controller: app,
+                        importKind: ExportKind.snapchat,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Snapchat import'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.text('Cloud destination'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use this folder'));
+      await tester.pumpAndSettle();
+      expect(find.text('/'), findsOneWidget);
+      await tester.tap(find.text('Wi-Fi only'));
+      await tester.tap(find.text('Advanced settings'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '*.jpg');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(options!.destination, isEmpty);
+      expect(options!.wifiOnly, isFalse);
+      expect(options!.rules.includeText, '*.jpg');
+      expect(sync.pairs, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'import offers both supported export formats before opening the picker',

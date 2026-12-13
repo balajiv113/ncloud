@@ -125,7 +125,23 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
           'Save these files on the phone before importing.',
         );
       }
-      final pair = await sync.prepareExport(kind, paths);
+      final options = await Navigator.of(context).push<ImportOptions>(
+        MaterialPageRoute(
+          builder: (_) => BackupSetupScreen(
+            controller: widget.controller,
+            importKind: kind,
+          ),
+        ),
+      );
+      if (!mounted || options == null) return;
+      final pair = await sync.prepareExport(
+        kind,
+        paths,
+        destination: options.destination,
+        wifiOnly: options.wifiOnly,
+        trustNameSize: options.trustNameSize,
+        rules: options.rules,
+      );
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         await _preview(pair, start: true);
       }

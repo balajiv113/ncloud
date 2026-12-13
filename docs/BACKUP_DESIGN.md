@@ -51,8 +51,9 @@ and only appears as a source in backup rules.
 2. **Google Photos and Snapchat imports are prepared locally.** Select all
    parts of a Google Takeout export together, or select a Snapchat Memories
    ZIP with its media and `memories_history.json`. A link history alone is
-   insufficient. The app matches metadata before previewing the folder under
-   `Imports/`. It embeds dates and coordinates where supported and writes
+   insufficient. Choose a destination and options in backup setup. The app
+   matches metadata before flattening year and album folders directly into
+   that destination. It embeds dates and coordinates where supported and writes
    XMP companions otherwise. The normal folder backup uploads the prepared
    files, never the input ZIPs or JSON. Removing the rule frees the local
    copies. Older saved ZIP rules continue to use their original reader.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
+import '../archive/export_metadata.dart';
 import '../state/backup_controller.dart';
 import '../../../core/ui/messages.dart' show showError;
 import '../../../shared/ui/folder_picker.dart' show chooseFolder;
@@ -13,14 +14,23 @@ import '../platform/device_library.dart';
 import 'album_exclude_sheet.dart';
 import 'album_folders_sheet.dart';
 
+typedef ImportOptions = ({
+  List<String> destination,
+  bool wifiOnly,
+  bool trustNameSize,
+  SyncRules rules,
+});
+
 class BackupSetupScreen extends StatefulWidget {
   const BackupSetupScreen({
     super.key,
     required this.controller,
     this.pair,
     this.suggestedAlbum,
+    this.importKind,
   });
   final String? suggestedAlbum;
+  final ExportKind? importKind;
   final AppController controller;
   final FolderPair? pair;
 
@@ -283,6 +293,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   Future<void> _save() => _perform(() async {
     final rules = SyncRules.patterns(_include.text, _exclude.text);
+    if (widget.importKind != null) {
+      Navigator.pop<ImportOptions>(context, (
+        destination: _destination!,
+        wifiOnly: _wifiOnly,
+        trustNameSize: _trustNameSize,
+        rules: rules,
+      ));
+      return;
+    }
     final schedule = _daily
         ? BackupSchedule.forTime(
             _time.hour,
@@ -318,9 +337,11 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
         TextButton(
           onPressed:
               _busy ||
-                  _source == null ||
                   _destination == null ||
-                  (sync.ios && _source!.kind != DeviceSourceKind.photoAlbum)
+                  (widget.importKind == null &&
+                      (_source == null ||
+                          (sync.ios &&
+                              _source!.kind != DeviceSourceKind.photoAlbum)))
               ? null
               : _save,
           child: const Text('Save'),
@@ -332,15 +353,24 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       children: [
         if (widget.suggestedAlbum != null && _source == null)
           Text('Choose ${widget.suggestedAlbum} to back up just this album.'),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(sync.ios ? 'Photos album' : 'What to back up'),
-          subtitle: Text(
-            _source == null ? 'Choose source' : _sourceLabel(_source!),
+        if (widget.importKind case final kind?)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('${kind.label} import'),
+            subtitle: const Text(
+              'Photos and videos go directly into the folder you choose. Year and album folders are removed. Different files with the same name get a number.',
+            ),
+          )
+        else
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(sync.ios ? 'Photos album' : 'What to back up'),
+            subtitle: Text(
+              _source == null ? 'Choose source' : _sourceLabel(_source!),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _busy ? null : _pick,
           ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _busy ? null : _pick,
-        ),
         if (sync.ios && _source != null && isCameraRoll(_source!.token))
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -412,7 +442,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 }),
         ),
         const Divider(height: 24),
-        if (sync.scheduler.supported) ...[
+        if (widget.importKind == null && sync.scheduler.supported) ...[
           const SizedBox(height: 20),
           DropdownButtonFormField<bool>(
             initialValue: _daily,

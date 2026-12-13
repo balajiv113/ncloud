@@ -16,6 +16,7 @@ class FolderPair {
     required this.name,
     required this.folder,
     required this.remote,
+    this.directDestination = false,
     this.wifiOnly = true,
     this.trustNameSize = false,
     this.lastRun,
@@ -50,6 +51,9 @@ class FolderPair {
   final String name;
   final DeviceFolder folder;
   final List<String> remote;
+
+  /// A flat import uses the selected folder itself, including the cloud root.
+  final bool directDestination;
   final bool wifiOnly;
 
   /// Whether a cloud file with the same name, size and modification time counts as
@@ -62,7 +66,10 @@ class FolderPair {
   final BackupSchedule? schedule;
   final String revision;
 
-  List<String> get cloudRoot => [...remote, folder.name];
+  List<String> get cloudRoot => [
+    ...remote,
+    if (!directDestination) folder.name,
+  ];
 
   /// The scheduled occurrence that is due at [now] and has not been run for
   /// this version of the pair, or null. [state] is the pair's journal state,
@@ -97,6 +104,7 @@ class FolderPair {
     'identity': folder.identity,
     'sourceKind': folder.kind.name,
     'remote': remote,
+    if (directDestination) 'directDestination': true,
     'wifiOnly': wifiOnly,
     'trustNameSize': trustNameSize,
     'lastRun': lastRun?.toIso8601String(),
@@ -126,6 +134,7 @@ class FolderPair {
       ),
     ),
     remote: (value['remote'] as List).cast<String>(),
+    directDestination: value['directDestination'] == true,
     wifiOnly: value['wifiOnly'] as bool,
     lastRun: DateTime.tryParse(value['lastRun'] as String? ?? ''),
     rules: SyncRules.fromJson((value['rules'] as Map).cast<String, dynamic>()),

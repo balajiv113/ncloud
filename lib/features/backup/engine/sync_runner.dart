@@ -218,7 +218,7 @@ class SyncRunner {
         } else if (route == BackupRoute.archiveToAccount) {
           await _uploadArchive(session, pair);
         } else {
-          if (access is PreparedImport) {
+          if (access is PreparedImport && !pair.directDestination) {
             for (var depth = 1; depth <= pair.remote.length; depth++) {
               _check(pair);
               await client.ensureFolder(

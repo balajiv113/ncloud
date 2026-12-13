@@ -368,7 +368,11 @@ class SyncEngine {
     DateTime? oldest;
     DateTime? newest;
     for (final item in plan.todo) {
-      final folder = item.path.length > 1 ? item.path.first : pair.folder.name;
+      final folder = item.path.length > 1
+          ? item.path.first
+          : pair.directDestination
+          ? (pair.remote.lastOrNull ?? '/')
+          : pair.folder.name;
       final share = shares[folder] ?? (0, 0);
       shares[folder] = (
         share.$1 + 1,
