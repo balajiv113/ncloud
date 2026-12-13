@@ -4,6 +4,7 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../state/sync_journal.dart';
+import 'sync_engine.dart' show runConcurrently;
 
 /// A phone album or folder that can be cleared, with what is in it.
 class RemovalTarget {
@@ -103,6 +104,12 @@ class RemovalPlan {
   }
 }
 
+/// A cache is local to one confirmed removal. A remote revision is still
+/// checked for every batch, and a change forces a fresh full listing.
+class RemovalListings {
+  final _saved = <String, ({String revision, Map<String, RemoteStat> files})>{};
+}
+
 /// The outcome of removing, which may have stopped early.
 class RemovalResult {
   const RemovalResult({
@@ -147,11 +154,13 @@ Future<List<RemovalTarget>> removalTargets(
     );
   }
 
-  for (final folder in top.where((e) => e.directory)) {
+  await runConcurrently(top.where((e) => e.directory).toList(), 4, (
+    folder,
+  ) async {
     await add(folder.name, [
       folder.name,
     ], await access.list(token, [folder.name]));
-  }
+  });
   await add(pair.folder.name, const [], top);
   targets.sort((a, b) {
     if (a.bytes != b.bytes) return b.bytes.compareTo(a.bytes);
@@ -173,6 +182,8 @@ Future<RemovalPlan> planRemoval({
   required Account session,
   required FolderPair pair,
   required RemovalTarget target,
+  void Function(int checked, int total)? onProgress,
+  bool Function()? cancelled,
 }) async {
   final listed = await access.list(pair.folder.token, target.path);
   final files = [
@@ -186,6 +197,8 @@ Future<RemovalPlan> planRemoval({
     pair: pair,
     target: target,
     files: files,
+    onProgress: onProgress,
+    cancelled: cancelled,
   );
 }
 
@@ -197,84 +210,138 @@ Future<RemovalPlan> verify({
   required FolderPair pair,
   required RemovalTarget target,
   required List<({List<String> path, DeviceEntry entry})> files,
+  void Function(int checked, int total)? onProgress,
+  bool Function()? cancelled,
+  RemovalListings? listings,
 }) async {
-  final receipts = <String, Receipt>{};
-  for (var i = 0; i < files.length; i += 400) {
-    receipts.addAll(
-      await journal.receiptsFor(pair.id, [
-        for (final f in files.skip(i).take(400)) f.path,
-      ]),
-    );
+  void check() {
+    if (cancelled?.call() == true) {
+      throw const FormatException('Check cancelled. No files removed.');
+    }
   }
-  final folders = <String, Map<String, CloudFile>>{};
-  Future<Map<String, CloudFile>> folder(List<String> parent) async {
-    final key = jsonEncode(parent);
-    final known = folders[key];
-    if (known != null) return known;
+
+  check();
+  onProgress?.call(0, files.length);
+  final receipts = await journal.receiptsFor(pair.id, files.map((f) => f.path));
+  final folders = <String, Future<Map<String, RemoteStat>>>{};
+  Future<Map<String, RemoteStat>> listing(List<String> parent) async {
+    final path = [...pair.cloudRoot, ...parent];
+    final key = jsonEncode(path);
     try {
-      final listing = await client.listFolder(session, [
-        ...pair.cloudRoot,
-        ...parent,
-      ]);
-      return folders[key] = {for (final c in listing.children) c.name: c};
+      if (client case final CloudChecksums checks) {
+        final previous = listings?._saved[key];
+        if (previous != null) {
+          final revision = (await client.listFolder(
+            session,
+            path,
+            metadataOnly: true,
+            optional: true,
+          )).revision;
+          if (revision == previous.revision) return previous.files;
+        }
+        final result = await checks.checksumListing(session, path);
+        final files = {
+          for (final f in result.files)
+            f.path.last: RemoteStat(
+              isDirectory: false,
+              size: f.size,
+              etag: f.etag,
+              sha1: f.sha1,
+            ),
+        };
+        if (result.revision?.isNotEmpty == true) {
+          listings?._saved[key] = (revision: result.revision!, files: files);
+        }
+        return files;
+      }
+      final result = await client.listFolder(session, path);
+      return {
+        for (final c in result.children)
+          c.name: RemoteStat(
+            isDirectory: c.isDirectory,
+            size: c.size,
+            etag: c.etag,
+          ),
+      };
     } on CloudException catch (error) {
       if (error.statusCode != 404) rethrow;
-      return folders[key] = const {};
+      return const {};
     }
   }
 
   final reasons = <String, KeepReason>{};
   final details = <String, String>{};
   final receiptOf = <String, Receipt>{};
-  for (final f in files) {
-    final key = jsonEncode(f.path);
-    final receipt = receipts[key];
-    if (receipt == null || receipt.version != f.entry.version) {
-      reasons[key] = KeepReason.notBackedUp;
-      details[key] = receipt == null
-          ? 'the backup has no record of it'
-          : 'it changed on the phone after it was backed up';
-      continue;
-    }
-    final parent = receipt.target.take(receipt.target.length - 1).toList();
-    if (receipt.targetVersion.startsWith('metadata:')) {
-      reasons[key] = KeepReason.notBackedUp;
-      details[key] =
-          'Only metadata matched. Turn off matching by name, size and date and run backup to verify content.';
-      continue;
-    }
-    final onServer = (await folder(parent))[receipt.target.last];
-    final parts = receipt.targetVersion.split('|');
-    final size = receipt.size ?? int.tryParse(parts.last);
-    if (onServer == null ||
-        onServer.isDirectory ||
-        (size != null && onServer.size != size)) {
-      reasons[key] = KeepReason.notOnServer;
-      details[key] = onServer == null
-          ? 'not found at /${[...pair.cloudRoot, ...receipt.target].join('/')}'
-          : onServer.isDirectory
-          ? 'a folder is there instead'
-          : 'the size differs: backed up as $size bytes, the server has '
-                '${onServer.size}';
-      continue;
-    }
-    // The revision is the quick proof. A file that was moved, or touched by
-    // the server, has a new one, so its checksum is compared instead: the same
-    // checksum is the same file.
-    if (pair.trustNameSize ||
-        _bare(parts.first).isEmpty ||
-        _bare(onServer.etag) != _bare(parts.first)) {
-      final why = await _checksumProblem(client, session, pair, receipt);
-      if (why != null) {
+  int done = 0;
+  await runConcurrently(files, 4, (f) async {
+    check();
+    try {
+      final key = jsonEncode(f.path);
+      final receipt = receipts[key];
+      if (receipt == null || receipt.version != f.entry.version) {
+        reasons[key] = KeepReason.notBackedUp;
+        details[key] = receipt == null
+            ? 'the backup has no record of it'
+            : 'it changed on the phone after it was backed up';
+        return;
+      }
+      final parent = receipt.target.take(receipt.target.length - 1).toList();
+      if (receipt.targetVersion.startsWith('metadata:')) {
+        reasons[key] = KeepReason.notBackedUp;
+        details[key] =
+            'Only metadata matched. Turn off matching by name, size and date and run backup to verify content.';
+        return;
+      }
+      final folder = await folders.putIfAbsent(
+        jsonEncode(parent),
+        () => listing(parent),
+      );
+      final onServer = folder[receipt.target.last];
+      final parts = receipt.targetVersion.split('|');
+      final size = receipt.size ?? int.tryParse(parts.last);
+      if (onServer == null ||
+          onServer.isDirectory ||
+          (size != null && onServer.size != size)) {
         reasons[key] = KeepReason.notOnServer;
-        details[key] = pair.trustNameSize
-            ? 'Content could not be confirmed: $why'
-            : 'the server revision differs and $why';
-        continue;
+        details[key] = onServer == null
+            ? 'not found at /${[...pair.cloudRoot, ...receipt.target].join('/')}'
+            : onServer.isDirectory
+            ? 'a folder is there instead'
+            : 'the size differs: backed up as $size bytes, the server has '
+                  '${onServer.size}';
+        return;
+      }
+      // The revision is the quick proof. A file that was moved, or touched by
+      // the server, has a new one, so its checksum is compared instead: the same
+      // checksum is the same file.
+      if (pair.trustNameSize ||
+          _bare(parts.first).isEmpty ||
+          _bare(onServer.etag) != _bare(parts.first)) {
+        final why = await _checksumProblem(
+          client,
+          session,
+          pair,
+          receipt,
+          onServer,
+        );
+        if (why != null) {
+          reasons[key] = KeepReason.notOnServer;
+          details[key] = pair.trustNameSize
+              ? 'Content could not be confirmed: $why'
+              : 'the server revision differs and $why';
+          return;
+        }
+      }
+      receiptOf[key] = receipt;
+    } finally {
+      done++;
+      if (done == files.length || done % 100 == 0) {
+        onProgress?.call(done, files.length);
+        if (files.length > 400) await Future<void>.delayed(Duration.zero);
       }
     }
-    receiptOf[key] = receipt;
-  }
+  });
+  check();
 
   // Files that belong to one photo go together or not at all.
   final blocked = <String>{
@@ -305,13 +372,13 @@ Future<String?> _checksumProblem(
   Account session,
   FolderPair pair,
   Receipt receipt,
+  RemoteStat listed,
 ) async {
   final recorded = receipt.fingerprint;
   if (recorded == null) return 'no checksum was recorded when it was uploaded';
-  final stat = await client.stat(session, [
-    ...pair.cloudRoot,
-    ...receipt.target,
-  ]);
+  final stat = listed.sha1 != null
+      ? listed
+      : await client.stat(session, [...pair.cloudRoot, ...receipt.target]);
   if (stat == null || stat.isDirectory) return 'the server could not be read';
   if (stat.sha1 == null) return 'the server holds no checksum to compare';
   return stat.sha1 == recorded ? null : 'its checksum is different';
@@ -351,6 +418,7 @@ Future<RemovalResult> removeFromPhone({
     batches.last.addAll(group);
   }
   final all = plan.removable;
+  final listings = RemovalListings();
   var removed = 0;
   var bytes = 0;
   onProgress?.call(0, all.length);
@@ -391,6 +459,7 @@ Future<RemovalResult> removeFromPhone({
       pair: pair,
       target: plan.target,
       files: again,
+      listings: listings,
     );
     if (extraPart || checked.removable.length != batch.length) {
       return RemovalResult(

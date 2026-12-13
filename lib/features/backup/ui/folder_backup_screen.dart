@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
+import '../archive/export_metadata.dart';
+import '../archive/prepared_import.dart';
 
 import '../../../app/app_controller.dart';
 import '../../account/login_screen.dart';
 import '../../../app/browse_target.dart';
-import '../../../core/cloud/cloud_backend.dart';
 import '../state/backup_controller.dart';
 import '../platform/backup_notifications.dart';
 import '../../../core/ui/messages.dart' show showError;
@@ -69,41 +69,68 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     super.dispose();
   }
 
-  /// A copy of the export kept in the app's own storage. The picker's file is
-  /// only valid for this session, so a rule that reads it later needs its own.
-  Future<String> _keepExport(String picked) async {
-    final dir = Directory(
-      '${(await getApplicationSupportDirectory()).path}/takeout-exports',
-    );
-    await dir.create(recursive: true);
-    final kept = File(
-      '${dir.path}/${DateTime.now().millisecondsSinceEpoch}-'
-      '${picked.split(RegExp(r'[/\\]')).last}',
-    );
-    await File(picked).copy(kept.path);
-    return kept.path;
-  }
-
-  /// Lets the user choose a Takeout export and saves a rule that uploads its
-  /// photos and videos. The export file itself is never uploaded.
   Future<void> _importExport() async {
-    final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['zip'],
+    final kind = await showModalBottomSheet<ExportKind>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Import photos and videos',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              for (final source in ExportKind.values)
+                ListTile(
+                  leading: Icon(
+                    source == ExportKind.googlePhotos
+                        ? Icons.photo_library_outlined
+                        : Icons.camera_alt_outlined,
+                  ),
+                  title: Text(source.label),
+                  subtitle: Text(
+                    source == ExportKind.googlePhotos
+                        ? 'Choose your Google Takeout ZIP files together, including the JSON sidecars.'
+                        : 'Choose a Memories ZIP with media and memories_history.json. Link-only exports need the media downloaded first.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, source),
+                ),
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'Files are unpacked locally before you review the backup. Allow space for the extracted media. Capture dates and locations will be included when available. Removing the rule frees its prepared copies.',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-    final path = picked.isEmpty ? null : picked.first.path;
-    if (path == null || !mounted) return;
+    if (kind == null || !mounted) return;
     try {
-      final kept = await _keepExport(path);
-      await sync.addArchive(
-        'Takeout ${DateTime.now().toIso8601String().substring(0, 10)}',
-        kept,
+      final picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: kind == ExportKind.snapchat
+            ? const ['zip', 'json']
+            : const ['zip'],
       );
+      if (!mounted || picked.isEmpty) return;
+      final paths = picked.map((file) => file.path).nonNulls.toList();
+      if (paths.length != picked.length) {
+        throw const FormatException(
+          'Save these files on the phone before importing.',
+        );
+      }
+      final pair = await sync.prepareExport(kind, paths);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        await _preview(pair, start: true);
+      }
     } on Object catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is CloudException ? e.message : '$e')),
-      );
+      if (mounted) showError(context, e);
     }
   }
 
@@ -195,9 +222,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Delete ${pair.name}?'),
-        content: const Text(
-          'This removes the backup rule. Nothing is deleted from your phone or '
-          'your server.',
+        content: Text(
+          PreparedImport.matches(pair)
+              ? 'Remove the import rule and its prepared local copies? Your original ZIP and Nextcloud files are kept.'
+              : 'This removes the backup rule. Nothing is deleted from your phone or your server.',
         ),
         actions: [
           TextButton(
@@ -230,7 +258,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         title: const Text('Backup'),
         actions: [
           IconButton(
-            tooltip: 'Import a Takeout export',
+            tooltip: 'Import photos and videos',
             onPressed: _loading || sync.busy ? null : _importExport,
             icon: const Icon(Icons.archive_outlined),
           ),
@@ -245,6 +273,58 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           if (_loading) const LinearProgressIndicator(),
+          if (sync.importStatus case final status?)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(status),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      semanticsLabel: 'Preparing import',
+                      value: sync.importTotal == 0
+                          ? null
+                          : sync.importDone / sync.importTotal,
+                    ),
+                    if (sync.importTotal > 0)
+                      Text(
+                        '${formatCount(sync.importDone)} of ${formatCount(sync.importTotal)} files',
+                      ),
+                    const Text(
+                      'You can browse while this finishes. Nothing has been uploaded yet.',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (sync.cleanup case final job?)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.cleaning_services_outlined),
+                title: Text(
+                  job.ready
+                      ? 'Review cleanup · ${job.target.name}'
+                      : job.failure != null
+                      ? 'Cleanup check failed'
+                      : 'Checking ${job.target.name}',
+                ),
+                subtitle: Text(
+                  job.failure != null
+                      ? 'Tap to review'
+                      : '${formatCount(job.checked)} of ${formatCount(job.total)} checked',
+                ),
+                onTap: () => _removeFromPhone(job.pair),
+                trailing: IconButton(
+                  tooltip: job.ready || job.failure != null
+                      ? 'Dismiss'
+                      : 'Cancel check',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => sync.clearCleanup(job),
+                ),
+              ),
+            ),
           if (sync.error != null && sync.statusPairId == null) ...[
             Text(
               sync.error!,
@@ -260,7 +340,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               child: const Text('Retry'),
             ),
           ],
-          if (sync.pairs.length > 1) ...[
+          if (sync.pairs.length > 1 &&
+              sync.importStatus == null &&
+              !sync.checkingCleanup) ...[
             FilledButton(
               onPressed: _loading
                   ? null
@@ -272,7 +354,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             const SizedBox(height: 12),
           ],
           for (final pair in sync.pairs) _card(pair),
-          if (!_loading && sync.pairs.isEmpty && sync.error == null)
+          if (!_loading &&
+              sync.pairs.isEmpty &&
+              sync.error == null &&
+              !sync.busy)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 52),
               child: Column(
@@ -368,11 +453,12 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Edit ${pair.name}',
-                  onPressed: sync.busy || active ? null : () => _edit(pair),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                ),
+                if (!PreparedImport.matches(pair) && pair.sourceArchive == null)
+                  IconButton(
+                    tooltip: 'Edit ${pair.name}',
+                    onPressed: sync.busy || active ? null : () => _edit(pair),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                  ),
                 PopupMenuButton<String>(
                   tooltip: 'More for ${pair.name}',
                   enabled: !sync.busy && !active,
@@ -408,6 +494,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               '${pair.folder.name} → /${pair.cloudRoot.join('/')}',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
+            if (state?['importSummary'] case final String summary
+                when !active && pair.lastRun == null)
+              Text(summary),
             Row(
               children: [
                 Expanded(

@@ -81,7 +81,13 @@ class _BackupPreviewSheetState extends State<BackupPreviewSheet> {
                 )
               else
                 Flexible(
-                  child: _Body(preview: snapshot.data!, pair: widget.pair),
+                  child: _Body(
+                    preview: snapshot.data!,
+                    pair: widget.pair,
+                    importSummary:
+                        widget.sync.results[widget.pair.id]?['importSummary']
+                            as String?,
+                  ),
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
@@ -138,7 +144,8 @@ class _Message extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.preview, required this.pair});
+  const _Body({required this.preview, required this.pair, this.importSummary});
+  final String? importSummary;
 
   final BackupPreview preview;
   final FolderPair pair;
@@ -152,6 +159,11 @@ class _Body extends StatelessWidget {
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       children: [
+        if (importSummary != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(importSummary!),
+          ),
         if (p.destinationExists == true && !p.isEmpty) ...[
           Semantics(
             header: true,

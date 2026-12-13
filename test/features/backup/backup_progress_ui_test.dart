@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +41,8 @@ class _Backup extends BackupController {
   bool removable = true;
   List<RemovalTarget> targets = [];
   RemovalPlan? removalPlan;
+  Completer<RemovalPlan>? checking;
+  int removalChecks = 0;
   Object? removalError;
   RemovalResult? removalResult;
   RemovalPlan? removed;
@@ -67,6 +71,8 @@ class _Backup extends BackupController {
     FolderPair pair,
     RemovalTarget target,
   ) async {
+    removalChecks++;
+    if (checking != null) return checking!.future;
     if (removalError != null) throw removalError!;
     return removalPlan!;
   }
@@ -492,6 +498,33 @@ void main() {
       expect(find.text('Back up again'), findsOneWidget);
       expect(find.text('Remove from this phone…'), findsNothing);
     });
+
+    testWidgets(
+      'leaving a cleanup scan and reopening its results never repeats the check or triggers removal',
+      (tester) async {
+        sync.checking = Completer<RemovalPlan>();
+        await openRemoval(tester);
+        await tester.tap(find.text('Screenshots'));
+        await tester.pump();
+        await tester.tap(find.text('Continue in background'));
+        await tester.pumpAndSettle();
+        expect(sync.checkingCleanup, isTrue);
+        expect(sync.removed, isNull);
+        sync.checking!.complete(
+          RemovalPlan(
+            target: shots,
+            removable: [file('one.png')],
+            kept: const [],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Review cleanup · Screenshots'));
+        await tester.pumpAndSettle();
+        expect(find.text('Move 1 to the trash'), findsOneWidget);
+        expect(sync.removalChecks, 1);
+        expect(sync.removed, isNull);
+      },
+    );
 
     testWidgets('removal shows what is safe and what stays, and asks twice', (
       tester,

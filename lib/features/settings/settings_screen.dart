@@ -133,18 +133,6 @@ class SettingsScreen extends StatelessWidget {
                     onChanged: (v) => controller.preferences.update(theme: v),
                   ),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.grid_view_rounded),
-                  title: const Text('Photos per row'),
-                  trailing: DropdownButton<int>(
-                    value: controller.preferences.density,
-                    items: [
-                      for (var n = 2; n <= 6; n++)
-                        DropdownMenuItem(value: n, child: Text('$n')),
-                    ],
-                    onChanged: (n) => controller.preferences.update(density: n),
-                  ),
-                ),
               ],
             ),
           ),

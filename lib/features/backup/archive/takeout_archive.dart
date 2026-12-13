@@ -60,7 +60,7 @@ class TakeoutArchive {
   /// Every photo and video in the export, in the order the archive lists them.
   List<ArchiveMedia> media() => [
     for (final entry in _archive)
-      if (entry.isFile && _isMedia(entry.name))
+      if (entry.isFile && isMedia(entry.name))
         ArchiveMedia(
           path: entry.name.split('/'),
           name: entry.name.split('/').last,
@@ -78,7 +78,7 @@ class TakeoutArchive {
     return Stream.value(entry.content as List<int>);
   }
 
-  static bool _isMedia(String name) {
+  static bool isMedia(String name) {
     final dot = name.lastIndexOf('.');
     if (dot < 0) return false;
     final extension = name.substring(dot + 1).toLowerCase();

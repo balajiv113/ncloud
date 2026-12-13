@@ -48,8 +48,19 @@ and only appears as a source in backup rules.
 
 1. **Account to phone** is supported, and it only runs when a rule is set up
    that way. Phone storage use is accepted.
-2. **Takeout ZIPs are never uploaded as files.** The app opens the ZIP and
-   imports the photos and videos inside as ordinary media.
+2. **Google Photos and Snapchat imports are prepared locally.** Select all
+   parts of a Google Takeout export together, or select a Snapchat Memories
+   ZIP with its media and `memories_history.json`. A link history alone is
+   insufficient. The app matches metadata before previewing the folder under
+   `Imports/`. It embeds dates and coordinates where supported and writes
+   XMP companions otherwise. The normal folder backup uploads the prepared
+   files, never the input ZIPs or JSON. Removing the rule frees the local
+   copies. Older saved ZIP rules continue to use their original reader.
 3. **Target folder:** each rule chooses where its files go on the target. The
    default is the target account's photo root. A rule can pick another folder,
    such as `Backups/Phone`.
+4. **Cleanup checks can continue while browsing.** Return to the backup
+   screen to cancel the check or review its results. The check is read-only
+   and lives in memory. iOS limits execution while the app is backgrounded.
+   Removal requires confirmation and a fresh check of each batch before the
+   system trash prompt.

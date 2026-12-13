@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -2413,7 +2414,11 @@ class NextcloudClient
       ''',
     );
     _expect(response, {207});
-    return parseChecksumListing(response.body, account, path);
+    final body = response.body;
+    if (body.length < 256 * 1024) {
+      return parseChecksumListing(body, account, path);
+    }
+    return Isolate.run(() => parseChecksumListing(body, account, path));
   }
 
   /// Reads a Depth 1 listing of [path]: the folder's own revision, its files

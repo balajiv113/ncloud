@@ -8,6 +8,7 @@ import '../platform/backup_notifications.dart';
 import 'dart:io';
 
 import '../archive/archive_upload.dart';
+import '../archive/prepared_import.dart';
 import '../archive/takeout_archive.dart';
 import 'account_download.dart';
 import 'account_transfer.dart';
@@ -217,6 +218,15 @@ class SyncRunner {
         } else if (route == BackupRoute.archiveToAccount) {
           await _uploadArchive(session, pair);
         } else {
+          if (access is PreparedImport) {
+            for (var depth = 1; depth <= pair.remote.length; depth++) {
+              _check(pair);
+              await client.ensureFolder(
+                session,
+                pair.remote.take(depth).toList(),
+              );
+            }
+          }
           await SyncEngine(
             client: client,
             access: access,

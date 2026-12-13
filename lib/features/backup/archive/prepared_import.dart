@@ -1,0 +1,341 @@
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../platform/folder_access.dart';
+import '../model/folder_pair.dart';
+import 'export_metadata.dart';
+import 'media_tags.dart';
+import 'takeout_archive.dart';
+
+typedef ImportReport = ({
+  int files,
+  int dates,
+  int locations,
+  int companions,
+  int unmatched,
+  int malformed,
+});
+
+/// The only files exposed to SyncEngine are the prepared originals and, for
+/// formats without a lossless tag writer, their generated XMP companions.
+class PreparedImport implements FolderAccess {
+  PreparedImport(this.id, {this.base});
+  final String id;
+  final Directory? base;
+  static const prefix = 'prepared-import:';
+  static bool matches(FolderPair pair) =>
+      pair.folder.token == '$prefix${pair.id}' &&
+      RegExp(r'^[a-f0-9]{32}$').hasMatch(pair.id);
+  Future<Directory> directory() async {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+      throw const FormatException('Invalid import identifier.');
+    }
+    final parent = base ?? await getApplicationSupportDirectory();
+    return Directory('${parent.path}/media-imports/$id');
+  }
+
+  Future<ImportReport> prepare(
+    ExportKind kind,
+    List<String> paths,
+    void Function(int, int) onProgress,
+  ) async {
+    final dir = await directory();
+    if (await dir.exists()) {
+      throw const FormatException('An import already uses this folder.');
+    }
+    await dir.create(recursive: true);
+    final messages = ReceivePort();
+    messages.listen((value) {
+      if (value case (final int done, final int total)) onProgress(done, total);
+    });
+    try {
+      return await _background(kind, paths, dir.path, messages.sendPort);
+    } on Object {
+      await clearStaging();
+      rethrow;
+    } finally {
+      messages.close();
+    }
+  }
+
+  static Future<ImportReport> _background(
+    ExportKind kind,
+    List<String> paths,
+    String destination,
+    SendPort progress,
+  ) => Isolate.run(() => _extract(kind, paths, destination, progress));
+
+  // Never use a ZIP entry as an absolute filesystem path. Reject traversal
+  // rather than silently mapping it onto a different photo.
+  static List<String> _parts(String path) {
+    final parts = path.replaceAll('\\', '/').split('/');
+    checkSyncPath(parts);
+    if (parts.length > 60 || parts.first.contains(':')) {
+      throw const FormatException('Invalid export path.');
+    }
+    return parts;
+  }
+
+  static ImportReport _extract(
+    ExportKind kind,
+    List<String> paths,
+    String destination,
+    SendPort progress,
+  ) {
+    final inputs = <InputFileStream>[];
+    final media = <({ArchiveFile entry, String path})>[];
+    final index = ExportIndex(kind);
+    void scan(File zip) {
+      final input = InputFileStream(zip.path);
+      inputs.add(input);
+      final entries = <ArchiveFile>[];
+      ZipDecoder().decodeStream(input, verify: true, callback: entries.add);
+      for (final entry in entries) {
+        if (!entry.isFile || entry.isSymbolicLink || entry.size == 0) continue;
+        final parts = _parts(entry.name);
+        if (parts.any((part) => part.startsWith('.') || part == '__MACOSX')) {
+          continue;
+        }
+        final path = parts.join('/');
+        final lower = path.toLowerCase();
+        if (kind == ExportKind.snapchat &&
+            parts.any((p) => p.toLowerCase() == 'html')) {
+          continue;
+        }
+        if (lower.endsWith('.json')) {
+          if (kind == ExportKind.snapchat && !lower.contains('memories')) {
+            continue;
+          }
+          if (entry.size > 64 * 1024 * 1024) {
+            throw const FormatException(
+              'Export metadata is too large. Choose a smaller export.',
+            );
+          }
+          index.add(path, entry.content);
+        } else if (kind == ExportKind.snapchat && lower.endsWith('.zip')) {
+          media.add((entry: entry, path: 'memories/${parts.last}'));
+        } else if (TakeoutArchive.isMedia(lower)) {
+          media.add((entry: entry, path: path));
+        }
+      }
+    }
+
+    try {
+      for (final path in paths) {
+        final file = File(path);
+        if (path.toLowerCase().endsWith('.json')) {
+          if (file.lengthSync() > 64 * 1024 * 1024) {
+            throw const FormatException('Metadata file too large.');
+          }
+          index.add(file.uri.pathSegments.last, file.readAsBytesSync());
+        } else {
+          scan(file);
+        }
+      }
+      if (media.isEmpty) {
+        throw FormatException(
+          kind == ExportKind.snapchat
+              ? 'No media found. Select a Snapchat Memories export with the downloaded photos and videos, not just the link history.'
+              : 'No photos or videos were found in the selected export.',
+        );
+      }
+      final sectionName = kind == ExportKind.googlePhotos
+          ? 'google photos'
+          : 'memories';
+      bool inSection(String path) =>
+          path.toLowerCase().split('/').contains(sectionName);
+      if (media.any((item) => inSection(item.path))) {
+        media.removeWhere((item) => !inSection(item.path));
+      }
+      int files = 0, dates = 0, locations = 0, companions = 0, unmatched = 0;
+      final folder = Directory('$destination/files')..createSync();
+      final watch = Stopwatch()..start();
+      progress.send((0, media.length));
+      void prepare(ArchiveFile entry, String path) {
+        final parts = _parts(path);
+        final section = parts.indexWhere(
+          (p) =>
+              p.toLowerCase() ==
+              (kind == ExportKind.googlePhotos ? 'google photos' : 'memories'),
+        );
+        final data = index.lookup(path);
+        final date = data?.taken ?? entry.lastModDateTime;
+        final relative = section < 0 ? parts : parts.sublist(section + 1);
+        final parent = Directory(
+          [folder.path, ...relative.take(relative.length - 1)].join('/'),
+        )..createSync(recursive: true);
+        final name = parts.last;
+        final dot = name.lastIndexOf('.');
+        var target = File('${parent.path}/$name');
+        for (var n = 2; target.existsSync(); n++) {
+          target = File(
+            '${parent.path}/${name.substring(0, dot)} ($n)${name.substring(dot)}',
+          );
+        }
+        _write(entry, target);
+        if (data != null &&
+            (data.taken != null ||
+                data.point != null ||
+                data.description?.isNotEmpty == true)) {
+          if (data.taken != null) dates++;
+          if (data.point != null) locations++;
+          if (!writeMediaTags(target, data)) {
+            final sidecar = File('${target.path}.xmp')
+              ..writeAsStringSync(metadataXmp(data));
+            sidecar.setLastModifiedSync(date);
+            companions++;
+          }
+        } else {
+          unmatched++;
+        }
+        target.setLastModifiedSync(date);
+        files++;
+      }
+
+      var done = 0;
+      for (final (entry: entry, path: path) in media) {
+        if (path.toLowerCase().endsWith('.zip')) {
+          // A Memories export can have one nested ZIP per snap. Keep only
+          // one open at a time, even for libraries with thousands of snaps.
+          final temp = File('$destination/.snap.zip');
+          _write(entry, temp);
+          final input = InputFileStream(temp.path);
+          try {
+            final contents = <ArchiveFile>[];
+            ZipDecoder().decodeStream(
+              input,
+              verify: true,
+              callback: contents.add,
+            );
+            for (final part in contents) {
+              if (!part.isFile ||
+                  part.isSymbolicLink ||
+                  part.size == 0 ||
+                  !TakeoutArchive.isMedia(part.name)) {
+                continue;
+              }
+              final name = _parts(part.name).last;
+              if (!name.startsWith('.')) {
+                prepare(part, '${path.substring(0, path.length - 4)}-$name');
+              }
+            }
+          } finally {
+            input.closeSync();
+            temp.deleteSync();
+          }
+        } else {
+          prepare(entry, path);
+        }
+        done++;
+        if (watch.elapsedMilliseconds > 200) {
+          progress.send((done, media.length));
+          watch.reset();
+        }
+      }
+      if (files == 0) {
+        throw const FormatException('No matching files in the export.');
+      }
+      return (
+        files: files,
+        dates: dates,
+        locations: locations,
+        companions: companions,
+        unmatched: unmatched,
+        malformed: index.malformed,
+      );
+    } finally {
+      for (final input in inputs) {
+        input.closeSync();
+      }
+    }
+  }
+
+  static void _write(ArchiveFile entry, File file) {
+    final output = OutputFileStream(file.path);
+    try {
+      entry.writeContent(output);
+    } finally {
+      output.closeSync();
+    }
+    if (file.lengthSync() != entry.size) {
+      throw const FormatException(
+        'Incomplete export. Select the original ZIP again.',
+      );
+    }
+  }
+
+  Future<String> _path(List<String> parts) async {
+    checkSyncPath(parts);
+    return [(await directory()).path, 'files', ...parts].join('/');
+  }
+
+  late final Future<Map<String, List<DeviceEntry>>> _index = _scan();
+  Future<Map<String, List<DeviceEntry>>> _scan() async {
+    final root = await _path(const []);
+    return Isolate.run(() => _list(root));
+  }
+
+  @override
+  Future<List<DeviceEntry>> list(String token, List<String> path) async =>
+      (await _index)[path.join('/')] ?? const [];
+  static Map<String, List<DeviceEntry>> _list(String root) {
+    final result = <String, List<DeviceEntry>>{};
+    for (final entity in Directory(
+      root,
+    ).listSync(recursive: true, followLinks: false)) {
+      if (entity is Link) continue;
+      final stat = entity.statSync();
+      final parts = entity.path.substring(root.length + 1).split('/');
+      final name = parts.removeLast();
+      result
+          .putIfAbsent(parts.join('/'), () => [])
+          .add(
+            DeviceEntry(
+              name,
+              entity is Directory,
+              stat.size,
+              stat.modified.millisecondsSinceEpoch,
+            ),
+          );
+    }
+    return result;
+  }
+
+  @override
+  Future<File> export(
+    String token,
+    List<String> path,
+    DeviceEntry expected,
+  ) async {
+    final file = File(await _path(path));
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file ||
+        stat.size != expected.size ||
+        stat.modified.millisecondsSinceEpoch != expected.modified) {
+      throw const FormatException('Prepared media changed. Import it again.');
+    }
+    return file;
+  }
+
+  @override
+  Future<void> discard(File staged) async {} // Reuse prepared originals on retry.
+  @override
+  Future<void> clearStaging() async {
+    final dir = await directory();
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+
+  @override
+  Future<SyncConditions> conditions() async =>
+      const SyncConditions(wifi: true, charging: false);
+  @override
+  Future<DeviceFolder?> pick() => throw UnsupportedError('Read-only import');
+  @override
+  Future<File> stage() => throw UnsupportedError('Read-only import');
+  @override
+  Future<DeviceEntry> import(String token, List<String> path, File staged) =>
+      throw UnsupportedError('Read-only import');
+}

@@ -1,0 +1,214 @@
+import 'dart:convert';
+
+enum ExportKind {
+  googlePhotos('Google Photos'),
+  snapchat('Snapchat');
+
+  const ExportKind(this.label);
+  final String label;
+}
+
+typedef GeoPoint = ({double latitude, double longitude, double? altitude});
+
+class ExportMetadata {
+  const ExportMetadata({this.taken, this.point, this.description});
+  final DateTime? taken;
+  final GeoPoint? point;
+  final String? description;
+
+  static DateTime? _date(dynamic value) {
+    if (value is Map) value = value['timestamp'];
+    if (value == null) return null;
+    final text = value.toString().trim();
+    final n = int.tryParse(text);
+    if (n != null) {
+      if (n <= 0 || n > 253402300799999) return null;
+      return DateTime.fromMillisecondsSinceEpoch(
+        n < 100000000000 ? n * 1000 : n,
+        isUtc: true,
+      );
+    }
+    final cleaned = text.replaceFirst(
+      RegExp(r'\s+UTC$', caseSensitive: false),
+      'Z',
+    );
+    final date = DateTime.tryParse(cleaned);
+    if (date == null) return null;
+    return date.isUtc
+        ? date
+        : DateTime.utc(
+            date.year,
+            date.month,
+            date.day,
+            date.hour,
+            date.minute,
+            date.second,
+            date.millisecond,
+          );
+  }
+
+  static GeoPoint? _geo(dynamic value) {
+    if (value is String) {
+      final coordinates = RegExp(
+        r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+      ).firstMatch(value);
+      if (coordinates == null) return null;
+      value = {'latitude': coordinates[1], 'longitude': coordinates[2]};
+    }
+    if (value is! Map) return null;
+    final lat = double.tryParse('${value['latitude'] ?? value['Latitude']}');
+    final lon = double.tryParse('${value['longitude'] ?? value['Longitude']}');
+    final alt = double.tryParse('${value['altitude']}');
+    if (lat == null ||
+        lon == null ||
+        !lat.isFinite ||
+        !lon.isFinite ||
+        lat.abs() > 90 ||
+        lon.abs() > 180 ||
+        (lat == 0 && lon == 0)) {
+      return null;
+    }
+    return (
+      latitude: lat,
+      longitude: lon,
+      altitude: alt != null && alt.abs() < 100000 ? alt : null,
+    );
+  }
+
+  factory ExportMetadata.google(Map row) => ExportMetadata(
+    taken: _date(row['photoTakenTime']) ?? _date(row['creationTime']),
+    point: _geo(row['geoData']) ?? _geo(row['geoDataExif']),
+    description: row['description'] is String
+        ? row['description'] as String
+        : null,
+  );
+  factory ExportMetadata.snap(Map row) => ExportMetadata(
+    taken: _date(row['Date'] ?? row['date'] ?? row['Timestamp']),
+    point: _geo(row['Location'] ?? row['location']) ?? _geo(row),
+    description: row['Caption'] is String ? row['Caption'] as String : null,
+  );
+}
+
+/// Index sidecars from every ZIP before extracting the first media part. Do not
+/// infer matches by archive order or follow download URLs from an export.
+class ExportIndex {
+  ExportIndex(this.kind);
+  final ExportKind kind;
+  final _exact = <String, ExportMetadata>{};
+  final _aliases = <String, ExportMetadata?>{};
+  int malformed = 0;
+  int memories = 0;
+
+  void _alias(String key, ExportMetadata data) {
+    if (key.isEmpty) return;
+    _aliases.update(
+      key,
+      (existing) => identical(existing, data) ? existing : null,
+      ifAbsent: () => data,
+    );
+  }
+
+  void add(String path, List<int> bytes) {
+    try {
+      final json = jsonDecode(utf8.decode(bytes));
+      if (kind == ExportKind.googlePhotos) {
+        if (json is! Map ||
+            (!json.containsKey('photoTakenTime') &&
+                !json.containsKey('creationTime') &&
+                !json.containsKey('geoData') &&
+                !json.containsKey('geoDataExif'))) {
+          return;
+        }
+        final data = ExportMetadata.google(json);
+        final parent = path.substring(0, path.lastIndexOf('/') + 1);
+        final original = path
+            .substring(0, path.length - 5)
+            .replaceFirst(
+              RegExp(r'\.supplemental-metadata$', caseSensitive: false),
+              '',
+            );
+        _exact[original] = data;
+        final numbered = original.replaceFirstMapped(
+          RegExp(r'(\.[^.\/]+)(\(\d+\))$'),
+          (m) => '${m[2]}${m[1]}',
+        );
+        if (numbered != original) _exact[numbered] = data;
+        if (json['title'] case final String title) {
+          _alias('$parent$title', data);
+        }
+        return;
+      }
+      final rows = json is Map
+          ? json['Saved Media'] ?? json['Memories'] ?? json['memories']
+          : json;
+      if (rows is! List) return;
+      for (final row in rows.whereType<Map>()) {
+        final data = ExportMetadata.snap(row);
+        memories++;
+        for (final key in [
+          'Filename',
+          'File Name',
+          'Media ID',
+          'Media Id',
+          'Media Name',
+          'fileName',
+          'mediaId',
+          'Snap ID',
+        ]) {
+          if (row[key] case final String id) {
+            _alias(id.split('/').last.toLowerCase(), data);
+          }
+        }
+        for (final key in [
+          'Media Download Url',
+          'Download Link',
+          'Media Download URL',
+        ]) {
+          final uri = Uri.tryParse('${row[key] ?? ''}');
+          if (uri == null) continue;
+          for (final id in ['sid', 'mid', 'mediaId', 'media_id', 'id']) {
+            _alias(uri.queryParameters[id]?.toLowerCase() ?? '', data);
+          }
+          for (final id in _uuids.allMatches(uri.path)) {
+            _alias(id[0]!.toLowerCase(), data);
+          }
+        }
+        final date = data.taken;
+        if (date != null) {
+          final type = '${row['Media Type']}'.toLowerCase();
+          _alias('${date.toIso8601String().substring(0, 10)}:$type', data);
+        }
+      }
+    } on FormatException {
+      malformed++;
+    }
+  }
+
+  static final _uuids = RegExp(
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+    caseSensitive: false,
+  );
+  ExportMetadata? lookup(String path) {
+    if (kind == ExportKind.googlePhotos) return _exact[path] ?? _aliases[path];
+    final filename = path.split('/').last.toLowerCase();
+    final stem = filename
+        .replaceFirst(RegExp(r'\.[^.]+$'), '')
+        .replaceFirst(RegExp(r'[-_](main|overlay)$'), '');
+    final bare = stem.replaceFirst(RegExp(r'^\d{4}-\d{2}-\d{2}[-_]'), '');
+    for (final id in [
+      filename,
+      stem,
+      bare,
+      for (final id in _uuids.allMatches(path)) id[0]!.toLowerCase(),
+    ]) {
+      if (_aliases.containsKey(id)) return _aliases[id];
+    }
+    // Some older exports supply only the date in the name. Accept that
+    // fallback only if there is exactly one row of this type on that day.
+    final day = RegExp(r'^\d{4}-\d\d-\d\d').firstMatch(filename)?[0];
+    final type = RegExp(r'\.(mov|mp4|m4v|webm|3gp)$').hasMatch(filename)
+        ? 'video'
+        : 'image';
+    return day == null ? null : _aliases['$day:$type'];
+  }
+}

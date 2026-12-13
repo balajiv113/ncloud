@@ -38,6 +38,7 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
   int _ageDays = 0;
   bool _keepFavorites = true;
   bool _largeVideos = false;
+  CleanupCheck? _job;
 
   static String _message(Object error) => error is PlatformException
       ? (error.message ?? error.code)
@@ -46,7 +47,12 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
   @override
   void initState() {
     super.initState();
-    _loadTargets();
+    final job = widget.sync.cleanup;
+    if (job != null && job.pair == widget.pair) {
+      _choose(job.target);
+    } else {
+      _loadTargets();
+    }
   }
 
   Future<void> _loadTargets() async {
@@ -65,7 +71,8 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
       _planError = null;
     });
     try {
-      final plan = await widget.sync.planRemovalOf(widget.pair, target);
+      final job = _job = widget.sync.checkCleanup(widget.pair, target);
+      final plan = await job.result;
       if (mounted && _target == target) setState(() => _plan = plan);
     } catch (e) {
       if (mounted && _target == target) {
@@ -100,7 +107,8 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || _job != widget.sync.cleanup) return;
+    widget.sync.clearCleanup(_job!);
     setState(() {
       _removing = true;
       _stop = false;
@@ -165,7 +173,11 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
                       )
                     : OutlinedButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('Close'),
+                        child: Text(
+                          _target != null && _plan == null && _planError == null
+                              ? 'Continue in background'
+                              : 'Close',
+                        ),
                       ),
               ),
             ),
@@ -238,7 +250,25 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text('Checking ${_target!.name} against your server…'),
+              child: ListenableBuilder(
+                listenable: widget.sync,
+                builder: (_, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Checking ${_target!.name} against your server…'),
+                    Text(
+                      '${formatCount(_job?.checked ?? 0)} of ${formatCount(_job?.total ?? _target!.files)} checked',
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        if (_job != null) widget.sync.clearCleanup(_job!);
+                        Navigator.pop(context);
+                      },
+                      child: const Text('Cancel check'),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -422,11 +452,15 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
           ),
         ),
         TextButton(
-          onPressed: () => setState(() {
-            _plan = null;
-            _planError = null;
-            _target = null;
-          }),
+          onPressed: () {
+            if (_job != null) widget.sync.clearCleanup(_job!);
+            _loadTargets();
+            setState(() {
+              _plan = null;
+              _planError = null;
+              _target = null;
+            });
+          },
           child: const Text('Choose another album'),
         ),
         const SizedBox(height: 8),

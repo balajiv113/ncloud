@@ -1,0 +1,255 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
+import 'package:ncloud/features/backup/archive/export_metadata.dart';
+import 'package:ncloud/features/backup/archive/media_tags.dart';
+import 'package:ncloud/features/backup/archive/prepared_import.dart';
+import 'package:ncloud/features/backup/state/backup_controller.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import '../../nextcloud_client_test.dart' show account;
+import '../../support/backup_fakes.dart';
+
+void main() {
+  sqfliteFfiInit();
+  late Directory base;
+  late FakeServer server;
+  late BackupController sync;
+  final taken = DateTime.utc(2020, 4, 5, 6, 7, 8);
+  final jpeg = image.encodeJpg(
+    image.Image(width: 8, height: 4)..exif.imageIfd.orientation = 6,
+  );
+  List<int> json(Object data) => utf8.encode(jsonEncode(data));
+  String zip(String name, Map<String, List<int>> entries) {
+    final contents = Archive();
+    for (final entry in entries.entries) {
+      contents.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
+    }
+    return (File(
+      '${base.path}/$name.zip',
+    )..writeAsBytesSync(ZipEncoder().encode(contents))).path;
+  }
+
+  setUp(() async {
+    base = await Directory.systemTemp.createTemp('ncloud-import');
+    server = FakeServer();
+    sync = BackupController(
+      client: server,
+      access: FakeDevice(base),
+      account: () => account,
+      importBase: base,
+      journal: SyncJournal(
+        path: '${base.path}/journal.db',
+        factory: databaseFactoryFfi,
+      ),
+    );
+    await sync.load();
+  });
+  tearDown(() async {
+    await sync.journal.close();
+    sync.dispose();
+    await base.delete(recursive: true);
+  });
+
+  test(
+    'Google split archives restore EXIF before preview, preserve orientation and upload through folder receipts',
+    () async {
+      const name = 'Takeout/Google Photos/Trips/photo.jpg';
+      final first = zip('one', {name: jpeg});
+      final second = zip('two', {
+        '$name.supplemental-metadata.json': json({
+          'title': 'photo.jpg',
+          'photoTakenTime': {
+            'timestamp': '${taken.millisecondsSinceEpoch ~/ 1000}',
+          },
+          'geoData': {'latitude': 0, 'longitude': 0},
+          'geoDataExif': {
+            'latitude': 12.5,
+            'longitude': -72.125,
+            'altitude': 25,
+          },
+          'description': 'Travel',
+        }),
+      });
+      final rule = await sync.prepareExport(ExportKind.googlePhotos, [
+        first,
+        second,
+      ]);
+      final preview = await sync.preview(rule);
+      expect(preview.toUpload, 1);
+      expect(preview.oldest!.toUtc(), taken);
+      expect(server.uploads, 0);
+      final dir = await PreparedImport(rule.id, base: base).directory();
+      final file = File('${dir.path}/files/Trips/photo.jpg');
+      final tags = image.decodeJpgExif(await file.readAsBytes())!;
+      expect(tags.imageIfd.orientation, 6);
+      expect(tags.imageIfd.imageDescription, 'Travel');
+      expect(tags.exifIfd[0x9003].toString(), '2020:04:05 06:07:08');
+      expect(tags.gpsIfd[2]!.toDouble(1), 30);
+      expect(tags.gpsIfd.gpsLongitudeRef, 'W');
+      expect(tags.gpsIfd[6]!.toDouble(), 25);
+      await sync.run(rule);
+      expect(sync.error, isNull);
+      expect(server.uploadLog.single.path, [
+        ...rule.cloudRoot,
+        'Trips',
+        'photo.jpg',
+      ]);
+      expect(server.uploadLog.single.modified!.toUtc(), taken);
+      await sync.run((await sync.journal.pair(rule.id))!);
+      expect(server.uploads, 1);
+      expect(sync.progress.alreadyBackedUp, 1);
+      await sync.forget(rule);
+      expect(dir.existsSync(), isFalse);
+      expect(File(first).existsSync(), isTrue);
+      expect(server.files, hasLength(1));
+    },
+  );
+
+  test(
+    'Snapchat matches the media id even when same-day history is in a different order',
+    () async {
+      final zipPath = zip('memories', {
+        'memories/2020-04-05_abc-main.jpg': jpeg,
+        'json/memories_history.json': json({
+          'Saved Media': [
+            {
+              'Media Type': 'Image',
+              'Media ID': 'other',
+              'Date': '2020-04-05 10:00:00 UTC',
+            },
+            {
+              'Media Type': 'Image',
+              'Media Download Url': 'https://example.invalid/?sid=abc',
+              'Date': '2020-04-05 06:07:08 UTC',
+              'Location': 'Latitude, Longitude: -37.25, 140.5',
+            },
+          ],
+        }),
+        'html/icon.png': [1, 2],
+      });
+      final rule = await sync.prepareExport(ExportKind.snapchat, [zipPath]);
+      await sync.run(rule);
+      expect(server.uploadLog.single.modified!.toUtc(), taken);
+      final tags = image.decodeJpgExif(
+        Uint8List.fromList(server.files.values.single.bytes),
+      )!;
+      expect(tags.gpsIfd.gpsLatitudeRef, 'S');
+      expect(tags.gpsIfd[4]!.toDouble(), 140);
+    },
+  );
+
+  test(
+    'link-only and unsafe exports leave no ready rule or staged originals',
+    () async {
+      for (final entries in [
+        {
+          'json/memories_history.json': json({'Saved Media': []}),
+        },
+        {'../outside.jpg': jpeg},
+      ]) {
+        await expectLater(
+          sync.prepareExport(ExportKind.snapchat, [zip('invalid', entries)]),
+          throwsA(isA<FormatException>()),
+        );
+      }
+      expect(sync.pairs, isEmpty);
+      expect(sync.busy, isFalse);
+      expect(Directory('${base.path}/media-imports').listSync(), isEmpty);
+    },
+  );
+
+  test(
+    'nested Memories keep each main image and overlay with its own date',
+    () async {
+      final inner = File(
+        zip('snap', {
+          'main.jpg': jpeg,
+          'overlay.png': image.encodePng(image.Image(width: 8, height: 4)),
+        }),
+      ).readAsBytesSync();
+      final outer = zip('export', {
+        'memories/abc.zip': inner,
+        'memories/def.zip': inner,
+        'json/memories_history.json': json({
+          'Saved Media': [
+            {'Media ID': 'abc', 'Date': '2020-04-05 06:07:08 UTC'},
+            {'Media ID': 'def', 'Date': '2020-04-06 06:07:08 UTC'},
+          ],
+        }),
+      });
+      final rule = await sync.prepareExport(ExportKind.snapchat, [outer]);
+      await sync.run(rule);
+      expect(server.uploadLog, hasLength(4));
+      for (final file in server.uploadLog) {
+        expect(
+          file.modified!.toUtc(),
+          file.path.last.startsWith('abc')
+              ? taken
+              : taken.add(const Duration(days: 1)),
+        );
+      }
+    },
+  );
+
+  test('PNG gets an EXIF chunk with intact image data', () {
+    final file = File('${base.path}/image.png')
+      ..writeAsBytesSync(image.encodePng(image.Image(width: 13, height: 7)));
+    expect(writeMediaTags(file, ExportMetadata(taken: taken)), isTrue);
+    final data = file.readAsBytesSync();
+    expect(latin1.decode(data), contains('2020:04:05 06:07:08'));
+    expect(image.decodePng(data)!.width, 13);
+  });
+
+  test('video creation time and ISO 6709 location survive decoding', () async {
+    final path = '${base.path}/clip.mp4';
+    final made = await Process.run('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=blue:size=48x48:duration=1',
+      '-movflags',
+      '+faststart',
+      path,
+    ]);
+    expect(made.exitCode, 0, reason: '${made.stderr}');
+    expect(
+      writeMediaTags(
+        File(path),
+        ExportMetadata(
+          taken: taken,
+          point: (latitude: 37.123, longitude: -122.456, altitude: null),
+        ),
+      ),
+      isTrue,
+    );
+    final probe = await Process.run('ffprobe', [
+      '-v',
+      'error',
+      '-show_entries',
+      'format_tags:stream_tags',
+      '-of',
+      'json',
+      path,
+    ]);
+    expect(probe.stdout, contains('2020-04-05T06:07:08'));
+    expect(probe.stdout, contains('+37.123000-122.456000'));
+    final playback = await Process.run('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      path,
+      '-f',
+      'null',
+      '-',
+    ]);
+    expect(playback.exitCode, 0, reason: '${playback.stderr}');
+    expect(playback.stderr, isEmpty);
+  }, skip: !const bool.fromEnvironment('VERIFY_MEDIA'));
+}

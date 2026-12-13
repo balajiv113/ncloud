@@ -149,6 +149,23 @@ void main() {
   tearDown(() => app.dispose());
 
   testWidgets(
+    'import offers both supported export formats before opening the picker',
+    (tester) async {
+      setup();
+      await tester.pumpWidget(
+        MaterialApp(home: FolderBackupScreen(controller: app)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Import photos and videos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Snapchat'), findsOneWidget);
+      expect(find.text('Google Photos'), findsOneWidget);
+      expect(sync.pairs, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'Photos shortcut leads through setup and preview before uploading',
     (tester) async {
       setup();

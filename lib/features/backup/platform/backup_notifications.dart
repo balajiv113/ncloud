@@ -22,6 +22,20 @@ class BackupNotifications {
     }
   }
 
+  void checkingCleanup(int done, int total) {
+    final now = DateTime.now();
+    if (_sent != null && now.difference(_sent!).inSeconds < 2) return;
+    _sent = now;
+    unawaited(
+      _post(
+        'Checking backed-up files',
+        '$done of $total checked · no files removed',
+        done,
+        total,
+      ),
+    );
+  }
+
   void update(SyncProgress p) {
     final checking = p.phase == 'Checking cloud copies';
     if (!checking && p.phase != 'Uploading') return;

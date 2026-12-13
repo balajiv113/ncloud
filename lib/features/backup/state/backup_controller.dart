@@ -1,4 +1,6 @@
 import '../background/backup_scheduler.dart';
+import '../archive/prepared_import.dart';
+import '../archive/export_metadata.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -37,6 +39,19 @@ class BackupScheduleFailure extends CloudException {
   final FolderPair pair;
 }
 
+/// A read-only check belongs to the signed-in controller, not the bottom sheet.
+class CleanupCheck {
+  CleanupCheck(this.pair, this.target);
+  final FolderPair pair;
+  final RemovalTarget target;
+  late final Future<RemovalPlan> result;
+  int checked = 0;
+  late int total = target.files;
+  BackupNotifications? notification;
+  bool ready = false;
+  Object? failure;
+}
+
 /// All transfers create new files. No delete, overwrite, MOVE or PROPPATCH
 /// operation exists in this engine. A receipt is committed only after transfer.
 class BackupController extends ChangeNotifier {
@@ -52,6 +67,7 @@ class BackupController extends ChangeNotifier {
     BackupScheduler? scheduler,
     SyncRunLock? runLock,
     this.prepareExecution,
+    this.importBase,
     FolderAccess Function()? readAccess,
   }) : access = access ?? NativeFolderAccess(),
        _readAccess = readAccess,
@@ -67,6 +83,10 @@ class BackupController extends ChangeNotifier {
        ios = ios ?? Platform.isIOS;
 
   final CloudBackend client;
+  final Directory? importBase;
+  Completer<void>? _preparing;
+  String? importStatus;
+  int importDone = 0, importTotal = 0;
   final Account? Function() account;
 
   /// Finds a signed-in account by its key, so a rule can run for an account
@@ -181,6 +201,92 @@ class BackupController extends ChangeNotifier {
   Future<void>? _batch;
   bool _stopBatch = false;
   final Set<String> queuedIds = {};
+  CleanupCheck? cleanup;
+  Completer<void>? _checking;
+  bool get checkingCleanup => _checking != null;
+
+  CleanupCheck checkCleanup(FolderPair pair, RemovalTarget target) {
+    final existing = cleanup;
+    if (existing != null &&
+        existing.pair == pair &&
+        existing.target == target) {
+      return existing;
+    }
+    if (busy) {
+      throw StateError(
+        'Wait for the current backup or cleanup check to finish.',
+      );
+    }
+    final job = cleanup = CleanupCheck(pair, target);
+    job.result = _checkInBackground(job).then(
+      (plan) {
+        job.checked = job.total;
+        job.ready = true;
+        if (cleanup == job) _notify();
+        return plan;
+      },
+      onError: (Object error, StackTrace stack) {
+        job.failure = error;
+        if (cleanup == job) _notify();
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
+    _notify();
+    return job;
+  }
+
+  Future<RemovalPlan> _checkInBackground(CleanupCheck job) async {
+    final running = _checking = Completer<void>();
+    bool service = false, iosTask = false;
+    try {
+      if (Platform.isAndroid && backgroundService is NativeSyncBackground) {
+        try {
+          if (await backgroundService.permission(request: true) &&
+              cleanup == job) {
+            await backgroundService.start((_) => clearCleanup(job));
+            service = true;
+            job.notification = BackupNotifications();
+            job.notification!.checkingCleanup(0, job.total);
+          }
+        } on PlatformException {
+          /* The check can still run while browsing. */
+        }
+      } else if (Platform.isIOS && access is NativeFolderAccess) {
+        iosTask =
+            await NativeFolderAccess.channel.invokeMethod<bool>(
+              'beginCleanupCheck',
+            ) ??
+            false;
+      }
+      if (cleanup != job || _disposed) {
+        throw const FormatException('Check cancelled.');
+      }
+      final result = await planRemovalOf(job.pair, job.target);
+      if (cleanup != job || _disposed) {
+        throw const FormatException('Check cancelled.');
+      }
+      return result;
+    } finally {
+      try {
+        if (service) await backgroundService.stop();
+        if (iosTask) {
+          await NativeFolderAccess.channel.invokeMethod<void>(
+            'endCleanupCheck',
+          );
+        }
+      } finally {
+        _checking = null;
+        running.complete();
+        _notify();
+      }
+    }
+  }
+
+  void clearCleanup(CleanupCheck job) {
+    if (cleanup != job) return;
+    cleanup = null;
+    _notify();
+  }
 
   final List<void Function()> _serverChangedListeners = [];
   final List<void Function()> _runEndedListeners = [];
@@ -211,6 +317,8 @@ class BackupController extends ChangeNotifier {
   bool get loaded => _owner != null && _owner == _accountKey;
 
   bool get busy =>
+      checkingCleanup ||
+      _preparing != null ||
       activeId != null ||
       _batch != null ||
       results.values.any((state) => state['status'] == 'running');
@@ -379,6 +487,78 @@ class BackupController extends ChangeNotifier {
     _notify();
   }
 
+  /// Prepare the complete import before publishing a rule. No server writes
+  /// are made until the user accepts the standard backup preview.
+  Future<FolderPair> prepareExport(ExportKind kind, List<String> paths) async {
+    if (busy || !loaded) {
+      throw StateError('Wait for the current backup to finish.');
+    }
+    if (paths.isEmpty) throw const FormatException('Select an export ZIP.');
+    final owner = _owner!;
+    final generation = _sessionGeneration;
+    final done = _preparing = Completer<void>();
+    final id = newBackupId();
+    final prepared = PreparedImport(id, base: importBase);
+    var created = false;
+    importStatus = 'Preparing ${kind.label} locally';
+    importDone = importTotal = 0;
+    _notify();
+    try {
+      final report = await prepared.prepare(kind, paths, (count, total) {
+        if (_preparing != done || _disposed) return;
+        importDone = count;
+        importTotal = total;
+        _notify();
+      });
+      created = true;
+      if (_disposed ||
+          generation != _sessionGeneration ||
+          _accountKey != owner) {
+        throw StateError('The account changed during import.');
+      }
+      final name =
+          '${kind.label} ${DateTime.now().toIso8601String().substring(0, 10)}';
+      final token = '${PreparedImport.prefix}$id';
+      final pair = FolderPair(
+        id: id,
+        account: owner,
+        name: name,
+        folder: DeviceFolder(token, name, token),
+        remote: const ['Imports'],
+        wifiOnly: false,
+        revision: newBackupId(),
+      );
+      final summary = [
+        '${report.files} media files prepared locally',
+        '${report.dates} dates restored · ${report.locations} locations restored',
+        if (report.unmatched > 0)
+          '${report.unmatched} without matching metadata: original tags and export dates kept',
+        if (report.companions > 0)
+          '${report.companions} XMP companions for formats that could not be tagged directly',
+        if (report.malformed > 0)
+          '${report.malformed} unreadable metadata files',
+      ].join('\n');
+      await journal.save(pair);
+      try {
+        await journal.writeState(id, {'importSummary': summary});
+      } catch (_) {
+        await journal.forget(id);
+        rethrow;
+      }
+      pairs.add(pair);
+      results[id] = {'importSummary': summary};
+      return pair;
+    } on Object {
+      if (created) await prepared.clearStaging();
+      rethrow;
+    } finally {
+      _preparing = null;
+      importStatus = null;
+      done.complete();
+      _notify();
+    }
+  }
+
   /// Saves a rule that uploads the photos and videos of a Takeout (or similar)
   /// export at [archivePath] into [remote] of the signed-in account. The export
   /// itself is never uploaded.
@@ -424,6 +604,7 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> forget(FolderPair pair) async {
+    if (cleanup?.pair == pair) cleanup = null;
     await pauseAll();
     await journal.writeState(pair.id, {'cancel': true});
     if (!ios && pair.schedule != null) await scheduler.cancel(pair.id);
@@ -439,6 +620,9 @@ class BackupController extends ChangeNotifier {
     }
     pairs.removeWhere((value) => value.id == pair.id);
     results.remove(pair.id);
+    if (PreparedImport.matches(pair)) {
+      await PreparedImport(pair.id, base: importBase).clearStaging();
+    }
     if (ios && pair.schedule != null) await scheduler.cancel(pair.id);
     _notify();
   }
@@ -677,6 +861,7 @@ class BackupController extends ChangeNotifier {
 
   Future<void> disconnect() async {
     if (_disposed) return;
+    cleanup = null;
     _foreground = false;
     _retryTimer?.cancel();
     _retryTimer = null;
@@ -684,6 +869,8 @@ class BackupController extends ChangeNotifier {
     _albumTimer?.cancel();
     _albumTimer = null;
     _sessionGeneration++;
+    await _checking?.future;
+    await _preparing?.future;
     await _loading;
     final owner = _owner ?? _accountKey;
     if (owner != null) await journal.enableAccount(owner, false);
@@ -707,7 +894,14 @@ class BackupController extends ChangeNotifier {
   /// Call after [disconnect], while the account is still known.
   Future<void> wipe() async {
     final owner = _owner ?? _accountKey;
-    if (owner != null) await journal.clearAccount(owner);
+    if (owner != null) {
+      for (final pair in await journal.pairs(owner)) {
+        if (PreparedImport.matches(pair)) {
+          await PreparedImport(pair.id, base: importBase).clearStaging();
+        }
+      }
+      await journal.clearAccount(owner);
+    }
     await access.clearStaging();
   }
 
@@ -758,13 +952,19 @@ class BackupController extends ChangeNotifier {
     if (session == null) {
       throw StateError('Sign in to this account to preview its backup.');
     }
-    return _idleRunner().preview(session, pair);
+    return _idleRunner(access: _sourceAccess(pair)).preview(session, pair);
   }
+
+  FolderAccess _sourceAccess(FolderPair pair) => PreparedImport.matches(pair)
+      ? PreparedImport(pair.id, base: importBase)
+      : access;
 
   /// Where each file [pair] covers stands, without doing anything: on the
   /// server, waiting, or failed.
   Future<List<FileMark>> marksOf(FolderPair pair) =>
-      _idleRunner(access: _readAccess?.call()).marks(pair);
+      pair.sourceArchive != null || PreparedImport.matches(pair)
+      ? Future.value(const [])
+      : _idleRunner(access: _readAccess?.call()).marks(pair);
 
   /// A runner for reading what a backup would do, which takes no lock and
   /// starts nothing.
@@ -858,20 +1058,33 @@ class BackupController extends ChangeNotifier {
   /// The albums or folders of [pair] that can be cleared.
   Future<List<RemovalTarget>> removalTargetsOf(FolderPair pair) {
     _sessionFor(pair);
-    return removalTargets(access, pair);
+    return removalTargets(_readAccess?.call() ?? access, pair);
   }
 
   /// Checks [target] against the server and says what may be removed. Changes
   /// nothing.
-  Future<RemovalPlan> planRemovalOf(FolderPair pair, RemovalTarget target) =>
-      planRemoval(
-        client: client,
-        access: access,
-        journal: journal,
-        session: _sessionFor(pair),
-        pair: pair,
-        target: target,
-      );
+  Future<RemovalPlan> planRemovalOf(FolderPair pair, RemovalTarget target) {
+    final job = cleanup;
+    return planRemoval(
+      client: client,
+      access: _readAccess?.call() ?? access,
+      journal: journal,
+      session: _sessionFor(pair),
+      pair: pair,
+      target: target,
+      cancelled: () =>
+          _disposed ||
+          pair.account != _accountKey ||
+          (job != null && cleanup != job),
+      onProgress: (checked, total) {
+        if (job == null || job != cleanup || job.target != target) return;
+        job.checked = checked;
+        job.total = total;
+        job.notification?.checkingCleanup(checked, total);
+        _notify();
+      },
+    );
+  }
 
   /// Moves what [plan] allows to the phone's trash, a batch at a time, with the
   /// phone asking the user each time. The server is never touched.
@@ -936,13 +1149,19 @@ class BackupController extends ChangeNotifier {
 
   /// Runs one pair now, in the foreground.
   Future<void> run(FolderPair pair) async {
-    if (_running != null || _disposed || !_foreground) return;
+    if (_running != null ||
+        checkingCleanup ||
+        _preparing != null ||
+        _disposed ||
+        !_foreground) {
+      return;
+    }
     final session = _signedInFor(pair.account);
     if (session == null) return;
     _resumeOnReturn = null;
     final runner = _runner = SyncRunner(
       client: client,
-      access: access,
+      access: _sourceAccess(pair),
       journal: journal,
       runLock: runLock,
       backgroundService: android ? backgroundService : null,
@@ -998,6 +1217,8 @@ class BackupController extends ChangeNotifier {
     _albumTimer?.cancel();
     unawaited(
       (_running ?? Future<void>.value()).then((_) async {
+        await _checking?.future;
+        await _preparing?.future;
         await _loading;
         await _automaticTask;
         await _batch;

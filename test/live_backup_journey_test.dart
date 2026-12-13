@@ -1,7 +1,13 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:image/image.dart' as image;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/features/backup/archive/export_metadata.dart';
+import 'package:ncloud/features/backup/state/backup_controller.dart'
+    show BackupController;
 import 'package:ncloud/features/backup/engine/sync_engine.dart';
 import 'package:ncloud/features/backup/platform/folder_access.dart';
 import 'package:ncloud/features/backup/state/sync_journal.dart';
@@ -122,6 +128,80 @@ void main() {
       await saved.stream.forEach(received.add);
       expect(sha1Of(received.takeBytes()), sha1Of(video));
       expect((await run('fresh')).alreadyBackedUp, 13);
+
+      final imports = BackupController(
+        client: client,
+        account: () => account,
+        access: device,
+        importBase: root,
+        journal: SyncJournal(
+          path: '${root.path}/imports.db',
+          factory: databaseFactoryFfi,
+        ),
+      );
+      await imports.load();
+      try {
+        for (final kind in ExportKind.values) {
+          final name = '${pair.remote.single}-${kind.name}.jpg';
+          final photo = image.encodeJpg(image.Image(width: 12, height: 8));
+          final google = kind == ExportKind.googlePhotos;
+          final path = google
+              ? 'Takeout/Google Photos/$name'
+              : 'memories/$name';
+          final metadata = utf8.encode(
+            jsonEncode(
+              google
+                  ? {
+                      'photoTakenTime': {'timestamp': '1700000000'},
+                      'geoData': {'latitude': 48.5, 'longitude': -123.25},
+                    }
+                  : {
+                      'Saved Media': [
+                        {
+                          'Filename': name,
+                          'Date': '2023-11-14 22:13:20 UTC',
+                          'Location': 'Latitude, Longitude: 48.5, -123.25',
+                        },
+                      ],
+                    },
+            ),
+          );
+          final archive = Archive()
+            ..addFile(ArchiveFile(path, photo.length, photo))
+            ..addFile(
+              ArchiveFile(
+                google ? '$path.json' : 'json/memories_history.json',
+                metadata.length,
+                metadata,
+              ),
+            );
+          final source = File('${root.path}/${kind.name}.zip')
+            ..writeAsBytesSync(ZipEncoder().encode(archive));
+          final rule = await imports.prepareExport(kind, [source.path]);
+          expect((await imports.preview(rule)).toUpload, 1);
+          await imports.run(rule);
+          expect(imports.error, isNull);
+          final uploaded = (await client.listFolder(
+            account,
+            rule.cloudRoot,
+          )).children.singleWhere((f) => f.name == name);
+          expect(uploaded.modified!.millisecondsSinceEpoch, 1700000000000);
+          final data = BytesBuilder();
+          await (await client.download(
+            account,
+            uploaded,
+          )).stream.forEach(data.add);
+          final tags = image.decodeJpgExif(data.takeBytes())!;
+          expect(tags.exifIfd[0x9003].toString(), '2023:11:14 22:13:20');
+          expect(tags.gpsIfd.gpsLongitudeRef, 'W');
+          expect(tags.gpsIfd[2]!.toDouble(1), 30);
+          await imports.run(rule);
+          expect(imports.progress.alreadyBackedUp, 1);
+        }
+      } finally {
+        await imports.journal.close();
+        imports.dispose();
+      }
     },
     skip: password == null,
     timeout: const Timeout(Duration(minutes: 3)),

@@ -99,6 +99,18 @@ void main() {
 
   group('what is safe to remove', () {
     test(
+      'parallel verification shares one cloud listing for the album',
+      () async {
+        for (var i = 0; i < 12; i++) {
+          device.add('Trips/$i.jpg', bytes(i));
+        }
+        await run();
+        final before = server.checksumListings;
+        expect((await plan()).removable, hasLength(12));
+        expect(server.checksumListings - before, 1);
+      },
+    );
+    test(
       'cleanup excludes favorite assets as a unit and uses verified video sizes',
       () {
         RemovableFile part(

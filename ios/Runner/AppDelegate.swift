@@ -62,6 +62,13 @@ import workmanager_apple
       DispatchQueue.main.async { self?.channel.invokeMethod("mediaChanged", arguments: nil) }
     }
     private var pickerResult: FlutterResult?
+    private var cleanupTask: UIBackgroundTaskIdentifier = .invalid
+
+    private func endCleanupCheck() {
+      guard cleanupTask != .invalid else { return }
+      UIApplication.shared.endBackgroundTask(cleanupTask)
+      cleanupTask = .invalid
+    }
     private let manager = FileManager.default
     private let albums = AlbumBackupService()
     private let scheduling = AlbumBackupScheduling()
@@ -97,6 +104,7 @@ import workmanager_apple
     func attach(presenter: UIViewController) { controller = presenter }
 
     func detachFromEngine(for registrar: FlutterPluginRegistrar) {
+      endCleanupCheck()
       channel.setMethodCallHandler(nil)
       controller = nil
       pickerResult?(FlutterError(code: "cancelled", message: "The Flutter engine stopped.", details: nil))
@@ -112,6 +120,17 @@ import workmanager_apple
       // The whole photo library as one list, answered the way Android answers it,
       // so the app shows the phone's photos the same on both.
       switch call.method {
+      case "beginCleanupCheck":
+        endCleanupCheck()
+        cleanupTask = UIApplication.shared.beginBackgroundTask(withName: "Verify backed-up originals") { [weak self] in
+          self?.endCleanupCheck()
+        }
+        result(cleanupTask != .invalid)
+        return
+      case "endCleanupCheck":
+        endCleanupCheck()
+        result(nil)
+        return
       case "backupNotificationPermission":
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in
           DispatchQueue.main.async { result(nil) }
