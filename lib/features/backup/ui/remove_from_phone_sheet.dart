@@ -35,6 +35,9 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
   int _total = 0;
   RemovalResult? _result;
   String? _error;
+  int _ageDays = 0;
+  bool _keepFavorites = true;
+  bool _largeVideos = false;
 
   static String _message(Object error) => error is PlatformException
       ? (error.message ?? error.code)
@@ -76,14 +79,14 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(
           'Move $photos ${photos == 1 ? 'file' : 'files'} to the trash?',
         ),
         content: Text(
           'All ${formatCount(photos)} are on your server (${formatSize(plan.bytes)}). '
-          'They go to your phone\'s trash, where they stay for 30 days, and '
-          'your phone asks you to confirm.'
-          '${widget.sync.ios ? ' A photo in other albums is removed from them too.' : ''}',
+          'Your phone will ask you to confirm. Storage may not be reclaimed until the trash is emptied. '
+          '${widget.sync.ios ? 'Deleting from Photos also removes items from other albums and devices using iCloud Photos. Recently Deleted normally keeps them for 30 days.' : 'Trash retention depends on your device.'}',
         ),
         actions: [
           TextButton(
@@ -188,7 +191,7 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
               : 'Moved ${formatCount(result.removed)} '
                     '${result.removed == 1 ? 'file' : 'files'} '
                     '(${formatSize(result.bytes)}) to your phone\'s trash. '
-                    'They stay there for 30 days.'
+                    'Available space may change only after the trash is emptied.'
                     '${result.stopped && result.reason != null ? '\n\n${result.reason}' : ''}',
         ),
       );
@@ -266,7 +269,7 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             SizedBox(width: 12),
-            Text('Looking at what is on your phone…'),
+            Expanded(child: Text('Looking at what is on your phone…')),
           ],
         ),
       );
@@ -303,8 +306,25 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
     );
   }
 
-  Widget _summary(ThemeData theme, RemovalPlan plan) {
+  Widget _summary(ThemeData theme, RemovalPlan verified) {
+    final supportsFavorites = verified.removable.any(
+      (f) => f.entry.favorite != null,
+    );
+    final supportsLargeVideos = verified.removable.any(
+      (f) =>
+          f.entry.contentType.startsWith('video/') &&
+          (f.receipt.size ?? f.entry.size) >= 100 * 1024 * 1024,
+    );
+    final plan = verified.filtered(
+      cutoff: _ageDays == 0
+          ? null
+          : DateTime.now().subtract(Duration(days: _ageDays)),
+      keepFavorites: supportsFavorites && _keepFavorites,
+      largeVideos: supportsLargeVideos && _largeVideos,
+    );
     final lines = <String>[
+      if (verified.removable.length > plan.removable.length)
+        '${formatCount(verified.removable.length - plan.removable.length)} excluded by your filters',
       if (plan.keptFor(KeepReason.notBackedUp) > 0)
         '${formatCount(plan.keptFor(KeepReason.notBackedUp))} not backed up '
             'yet, or changed since',
@@ -320,6 +340,55 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
       padding: const EdgeInsets.symmetric(horizontal: 24),
       children: [
         Text(plan.target.name, style: theme.textTheme.titleMedium),
+        if (!verified.isEmpty) ...[
+          Wrap(
+            spacing: 8,
+            children: [
+              if (supportsFavorites)
+                FilterChip(
+                  label: const Text('Keep phone favorites'),
+                  selected: _keepFavorites,
+                  onSelected: (v) => setState(() => _keepFavorites = v),
+                ),
+              if (supportsLargeVideos)
+                FilterChip(
+                  label: const Text('Videos ≥ 100 MB'),
+                  selected: _largeVideos,
+                  onSelected: (v) => setState(() => _largeVideos = v),
+                ),
+              for (final days in [0, 30, 90])
+                ChoiceChip(
+                  label: Text(
+                    days == 0 ? 'All verified' : 'Older than $days days',
+                  ),
+                  selected: _ageDays == days,
+                  onSelected: (_) => setState(() => _ageDays = days),
+                ),
+            ],
+          ),
+          if (!plan.isEmpty)
+            TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                showDragHandle: true,
+                builder: (_) => SafeArea(
+                  child: ListView.builder(
+                    itemCount: plan.removable.length,
+                    itemBuilder: (_, index) {
+                      final file = plan.removable[index];
+                      return ListTile(
+                        title: Text(file.path.last),
+                        subtitle: Text(
+                          'Nextcloud: /${[...widget.pair.cloudRoot, ...file.receipt.target].join('/')}',
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              child: const Text('Review files'),
+            ),
+        ],
         const SizedBox(height: 4),
         if (plan.isEmpty)
           const Text('Nothing here can be removed yet.')

@@ -51,6 +51,7 @@ class LibraryItem {
     required this.taken,
     required this.contentType,
     required this.folder,
+    this.favorite,
   });
 
   /// The platform's own id, such as `image:123`.
@@ -68,6 +69,7 @@ class LibraryItem {
 
   /// The folder it is in on the phone, such as `DCIM/Camera`. Empty at the top.
   final String folder;
+  final bool? favorite;
 
   factory LibraryItem.fromMap(Map<dynamic, dynamic> value) => LibraryItem(
     id: value['id'] as String,
@@ -77,6 +79,7 @@ class LibraryItem {
     taken: ((value['taken'] ?? value['modified']) as num).toInt(),
     contentType: value['contentType'] as String? ?? '',
     folder: value['folder'] as String? ?? '',
+    favorite: value['favorite'] as bool?,
   );
 }
 
@@ -201,6 +204,7 @@ class LibraryTree {
           item.modified,
           contentType: item.contentType,
           id: item.id,
+          favorite: item.favorite,
         ),
     ];
   }

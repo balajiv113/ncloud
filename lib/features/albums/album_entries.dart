@@ -20,6 +20,7 @@ class AlbumEntry {
     this.path = const [],
     this.server,
     this.notBackedUp = 0,
+    this.itemCount = 0,
   });
 
   final AlbumKind kind;
@@ -40,6 +41,7 @@ class AlbumEntry {
   /// How many of the album's photos are only on the phone. The album is
   /// highlighted when there are any.
   final int notBackedUp;
+  final int itemCount;
 
   /// What the highlight says, or null when everything in the album is backed up.
   String? get notBackedUpLabel =>
@@ -69,15 +71,15 @@ DateTime? _newest(Iterable<CloudFile> files) => files
 /// names its loose photos "Photos at root".
 ///
 /// By name, albums are alphabetical. By date they run newest or oldest first
-/// with undated server albums after, alphabetical. Other sorts keep the
-/// discovery order: Smart, Shared, then server albums.
+/// with undated server albums after, alphabetical. Size uses known item counts;
+/// null preserves discovery order (Smart, Shared, then server albums).
 List<AlbumEntry> albumEntries({
   required List<SmartAlbum> smart,
   required List<SmartAlbum> shared,
   required List<CloudAlbum> server,
   required List<String> root,
   required String query,
-  required LibrarySort sort,
+  required LibrarySort? sort,
   Map<String, PhoneView> phoneAlbums = const {},
 }) {
   final needle = query.toLowerCase();
@@ -121,6 +123,7 @@ List<AlbumEntry> albumEntries({
           kind: AlbumKind.server,
           name: album.name,
           count: '${album.count} items',
+          itemCount: album.count,
           cover: album.cover,
           server: album,
         ),
@@ -139,6 +142,7 @@ List<AlbumEntry> albumEntries({
           count: view.files.length == 1
               ? '1 photo'
               : '${view.files.length} photos',
+          itemCount: view.files.length,
           cover: view.files.first,
           modified: _newest(view.files),
           notBackedUp: view.files.length,
@@ -147,6 +151,8 @@ List<AlbumEntry> albumEntries({
   int byName(AlbumEntry a, AlbumEntry b) =>
       a.name.toLowerCase().compareTo(b.name.toLowerCase());
   switch (sort) {
+    case null:
+      break;
     case LibrarySort.name:
       entries.sort(byName);
     case LibrarySort.newest || LibrarySort.oldest:
@@ -161,7 +167,10 @@ List<AlbumEntry> albumEntries({
         return order == 0 ? byName(a, b) : order;
       });
     case LibrarySort.size:
-      break;
+      entries.sort((a, b) {
+        final order = b.itemCount.compareTo(a.itemCount);
+        return order == 0 ? byName(a, b) : order;
+      });
   }
   return entries;
 }

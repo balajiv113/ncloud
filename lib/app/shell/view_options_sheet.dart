@@ -12,6 +12,8 @@ Future<void> showViewOptions(
   required ViewOptions options,
   required ValueChanged<ViewOptions> onChanged,
   required bool drive,
+  required bool driveGrid,
+  required ValueChanged<bool> onDriveGrid,
   required bool albumHome,
   required bool showPeople,
   required bool captureDates,
@@ -43,6 +45,16 @@ Future<void> showViewOptions(
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 14),
+                if (drive)
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Grid view'),
+                    value: driveGrid,
+                    onChanged: (value) {
+                      update(() => driveGrid = value);
+                      onDriveGrid(value);
+                    },
+                  ),
                 if (!drive && !albumHome) ...[
                   const Text('Show'),
                   Wrap(
@@ -100,7 +112,10 @@ Future<void> showViewOptions(
                     (LibrarySort.newest, 'Newest first'),
                     (LibrarySort.oldest, 'Oldest first'),
                     (LibrarySort.name, 'Name A-Z'),
-                    if (!albumHome) (LibrarySort.size, 'Largest first'),
+                    (
+                      LibrarySort.size,
+                      albumHome ? 'Most items (known counts)' : 'Largest first',
+                    ),
                   ])
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -129,7 +144,7 @@ Future<void> showViewOptions(
                       onChooseSource();
                     },
                   ),
-                if (!albumHome)
+                if (!albumHome && !drive)
                   Text(
                     captureDates
                         ? 'Capture dates. Photos load as you scroll.'

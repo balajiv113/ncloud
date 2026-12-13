@@ -56,6 +56,8 @@ extension NextcloudAuthorization on Account {
 class NextcloudClient
     implements
         CloudBackend,
+        CloudStorageInfo,
+        CloudAlbumWriter,
         CloudDescribed,
         CloudSearch,
         CloudChecksums,
@@ -285,14 +287,43 @@ class NextcloudClient
       userId: '',
       displayName: '',
     );
+    final data = await _profile(pending);
+    final id = data['id'] as String;
+    if (id.isEmpty) {
+      throw const CloudException('The server returned an empty user ID.');
+    }
+    return NextcloudAccount(
+      server: server,
+      loginName: pending.loginName,
+      appPassword: appPassword,
+      userId: id,
+      displayName:
+          (data['display-name'] ?? data['displayname'] ?? id) as String,
+    );
+  }
+
+  @override
+  Future<StorageUsage> storageUsage(Account account) async {
+    final data = await _profile(account);
+    final quota = data['quota'];
+    if (quota is! Map) return (used: null, total: null);
+    final used = int.tryParse('${quota['used']}');
+    final total = int.tryParse('${quota['total']}');
+    return (
+      used: used != null && used >= 0 ? used : null,
+      total: total != null && total > 0 && quota['quota'] != -3 ? total : null,
+    );
+  }
+
+  Future<Map<String, dynamic>> _profile(Account account) async {
     final response = await _request(
       'GET',
       serverEndpoint(
-        server,
+        account.server,
         ['ocs', 'v2.php', 'cloud', 'user'],
         {'format': 'json'},
       ),
-      account: pending,
+      account: account,
       headers: {'OCS-APIRequest': 'true', 'Accept': 'application/json'},
     );
     _expect(response, {200});
@@ -306,19 +337,7 @@ class NextcloudClient
       if (code == 403) throw statusError(403);
       throw const CloudException('Nextcloud could not verify this account.');
     }
-    final data = ocs['data'] as Map<String, dynamic>;
-    final id = data['id'] as String;
-    if (id.isEmpty) {
-      throw const CloudException('The server returned an empty user ID.');
-    }
-    return NextcloudAccount(
-      server: server,
-      loginName: pending.loginName,
-      appPassword: appPassword,
-      userId: id,
-      displayName:
-          (data['display-name'] ?? data['displayname'] ?? id) as String,
-    );
+    return ocs['data'] as Map<String, dynamic>;
   }
 
   Uri davUri(Account account, List<String> path) => serverEndpoint(
@@ -441,6 +460,61 @@ class NextcloudClient
           rethrow;
         }
       }, connect: _connectPush);
+
+  @override
+  Future<CloudAlbum> createAlbum(Account account, String name) async {
+    validateName(name);
+    final reference = ['photos', account.userId, 'albums', name];
+    final response = await _request(
+      'MKCOL',
+      serverEndpoint(account.server, ['remote.php', 'dav', ...reference]),
+      account: account,
+    );
+    if (response.statusCode == 405) {
+      throw const CloudException(
+        'This album already exists or Photos is unavailable.',
+      );
+    }
+    _expect(response, {201});
+    return CloudAlbum(name: name, reference: reference, count: 0);
+  }
+
+  @override
+  Future<void> addToAlbum(
+    Account account,
+    CloudAlbum album,
+    CloudFile file,
+  ) async {
+    if (album.shared ||
+        album.reference.length != 4 ||
+        !pathStartsWith(album.reference, [
+          'photos',
+          account.userId,
+          'albums',
+        ]) ||
+        !file.isMedia ||
+        file.readOnly) {
+      throw const CloudException(
+        'Choose your own album and a Nextcloud photo or video.',
+      );
+    }
+    final source = await _fileForAction(account, file);
+    validateName(album.reference.last);
+    validateName(source.name);
+    final target = serverEndpoint(account.server, [
+      'remote.php',
+      'dav',
+      ...album.reference,
+      source.name,
+    ]);
+    final response = await _request(
+      'COPY',
+      davUri(account, source.path),
+      account: account,
+      headers: {'Destination': target.toString(), 'Overwrite': 'F'},
+    );
+    _expect(response, {201, 204});
+  }
 
   @override
   Future<List<CloudAlbum>> albums(
@@ -1425,11 +1499,25 @@ class NextcloudClient
 
   @override
   Future<void> delete(Account account, CloudFile file) async {
+    final revision = file.etag;
     final response = await _request(
       'DELETE',
       davUri(account, file.path),
       account: account,
+      headers: {
+        if (!file.isDirectory &&
+            revision != null &&
+            revision.isNotEmpty &&
+            !revision.startsWith('W/'))
+          'If-Match': revision.startsWith('"') ? revision : '"$revision"',
+      },
     );
+    if (response.statusCode == 412) {
+      throw const CloudException(
+        'The file changed on Nextcloud. Refresh before deleting it.',
+        statusCode: 412,
+      );
+    }
     _expect(response, {204});
   }
 

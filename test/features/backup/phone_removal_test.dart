@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ncloud/features/backup/engine/phone_removal.dart';
 import 'package:ncloud/features/backup/engine/sync_engine.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart';
+import 'package:ncloud/models.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../nextcloud_client_test.dart' show account;
@@ -97,6 +98,116 @@ void main() {
   });
 
   group('what is safe to remove', () {
+    test(
+      'cleanup excludes favorite assets as a unit and uses verified video sizes',
+      () {
+        RemovableFile part(
+          String id,
+          String filename,
+          bool favorite, {
+          int bytes = 100,
+        }) {
+          final path = ['Trips', filename];
+          return RemovableFile(
+            path,
+            DeviceEntry(
+              filename,
+              false,
+              -1,
+              1,
+              id: id,
+              favorite: favorite,
+              contentType: filename.endsWith('mov')
+                  ? 'video/quicktime'
+                  : 'image/jpeg',
+            ),
+            Receipt(
+              path: path,
+              target: path,
+              version: 'v1',
+              targetVersion: 'v1',
+              size: bytes,
+            ),
+          );
+        }
+
+        final plan = RemovalPlan(
+          target: const RemovalTarget('Trips', ['Trips'], 4, 0),
+          kept: const [],
+          removable: [
+            part('pair', 'still.jpg', true),
+            part('pair', 'clip.mov', false),
+            part('movie', 'video.mov', false, bytes: 250 << 20),
+            part('small', 'other.jpg', false),
+          ],
+        );
+        final keep = plan.filtered(keepFavorites: true);
+        expect(keep.removable.map((f) => f.entry.id), ['movie', 'small']);
+        final videos = keep.filtered(largeVideos: true);
+        expect(videos.removable.single.entry.id, 'movie');
+        expect(videos.bytes, 250 << 20);
+      },
+    );
+
+    test(
+      'single-photo deletion only offers a verified and unique phone original',
+      () async {
+        final sync = BackupController(
+          client: server,
+          account: () => account,
+          access: device,
+          journal: journal,
+          ios: false,
+          android: false,
+        );
+        device.add('photo.jpg', bytes(4), id: 'primary');
+        await sync.load();
+        await sync.add('Camera', DeviceFolder.library(), [
+          'Backup',
+        ], wifiOnly: false);
+        final rule = sync.pairs.single;
+        await sync.run(rule);
+        final original = CloudFile(
+          path: [...rule.cloudRoot, 'photo.jpg'],
+          name: 'photo.jpg',
+          isDirectory: false,
+          contentType: 'image/jpeg',
+        );
+        final link = await sync.deviceCopy(original);
+        expect(link?.plan.removable.single.entry.id, 'primary');
+        server.put(original.path.join('/'), bytes(5));
+        expect(await sync.deviceCopy(original), isNull);
+        final changed = await sync.removeFromPhoneWith(rule, link!.plan);
+        expect(changed.removed, 0);
+        expect(device.prompts, isEmpty);
+        sync.dispose();
+      },
+    );
+    test(
+      'age filtering protects paired originals and rechecks identity before removal',
+      () async {
+        final old = DateTime.utc(2025).millisecondsSinceEpoch;
+        device.add('Trips/still.jpg', bytes(1), id: 'live', modified: old);
+        device.add(
+          'Trips/motion.mov',
+          bytes(2),
+          id: 'live',
+          modified: DateTime.utc(2026).millisecondsSinceEpoch,
+        );
+        device.add('Trips/single.jpg', bytes(3), id: 'other', modified: old);
+        await run();
+        final selected = (await plan()).filtered(cutoff: DateTime.utc(2025, 6));
+        expect(selected.removable.single.entry.id, 'other');
+        device.add(
+          'Trips/single.jpg',
+          bytes(3),
+          id: 'replacement',
+          modified: old,
+        );
+        expect((await remove(selected)).removed, 0);
+        expect(device.prompts, isEmpty);
+      },
+    );
     test('only files backed up and still on the server unchanged', () async {
       device.add('Trips/a.jpg', bytes(1));
       device.add('Trips/b.jpg', bytes(2));

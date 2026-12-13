@@ -299,6 +299,45 @@ void main() {
       },
     );
 
+    test('resuming past 5 GiB only opens the missing final range', () async {
+      const piece = 32 * 1024 * 1024;
+      const offset = 5 * 1024 * 1024 * 1024;
+      const size = offset + 512;
+      final uploaded = {
+        for (int i = 1; i <= offset ~/ piece; i++)
+          i.toString().padLeft(5, '0'): piece,
+      };
+      final client = NextcloudClient(
+        chunkBytes: piece,
+        transport: MockClient((request) async {
+          final missing = noFile(request);
+          if (missing != null) return missing;
+          if (request.method == 'MKCOL') return http.Response('', 405);
+          if (request.method == 'PROPFIND') {
+            return http.Response(multistatus(uploaded), 207);
+          }
+          if (request.method == 'PUT') {
+            expect(request.url.pathSegments.last, '00161');
+            expect(request.contentLength, 512);
+          }
+          return http.Response('', 201, headers: {'etag': '"verified"'});
+        }),
+      );
+      addTearDown(client.close);
+      final reads = <(int, int)>[];
+      await client.uploadResumable(
+        account,
+        ['large.mov'],
+        (start, end) {
+          reads.add((start, end));
+          return Stream.value(List.filled(512, 1));
+        },
+        size,
+        sha1: 'ab',
+      );
+      expect(reads, [(offset, size)]);
+    });
+
     test('carries on after the pieces that are already there', () async {
       final puts = <String>[];
       final client = NextcloudClient(

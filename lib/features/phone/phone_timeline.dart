@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../models.dart';
@@ -35,6 +34,10 @@ class PhoneTimeline {
 
   final PhoneLibrary? _library;
   final PhoneSource? _source;
+  PhoneMediaActions? get actions => switch (_source) {
+    final PhoneMediaActions value => value,
+    _ => null,
+  };
   final PhoneChoiceStore? _choices;
   StreamSubscription<void>? _watching;
   Timer? _debounce;
@@ -50,6 +53,7 @@ class PhoneTimeline {
       _source!.video(id, copy: copy);
 
   PhoneView _all = PhoneView.none();
+  PhoneView favorites = PhoneView.none();
   Map<String, PhoneView> _albums = const {};
   Map<String, String> _albumNames = const {};
 
@@ -122,15 +126,30 @@ class PhoneTimeline {
   }
 
   /// What is shown, by photo and state, to tell whether a reading changed it.
-  static List<String> _signature(Iterable<CloudFile> files) => [
-    for (final file in files)
-      '${file.onPhone!.id}|${file.onPhone!.state.index}',
-  ];
+  bool _unchanged(List<PhoneEntry> entries) {
+    if (entries.length != _all.files.length) return false;
+    for (var i = 0; i < entries.length; i++) {
+      final old = _all.files[i];
+      final next = entries[i].photo;
+      if (old.onPhone!.id != next.id ||
+          old.onPhone!.state != entries[i].state ||
+          old.onPhone!.album != next.album ||
+          old.taken != next.taken ||
+          old.name != next.name ||
+          old.favorite != next.favorite ||
+          old.size != next.size ||
+          old.isVideo != next.isVideo) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   bool _replace(List<PhoneEntry> entries) {
+    if (_unchanged(entries)) return false;
     final files = [for (final entry in entries) _file(entry)];
-    if (listEquals(_signature(files), _signature(_all.files))) return false;
     _all = PhoneView(files);
+    favorites = PhoneView(files.where((file) => file.favorite).toList());
     final byAlbum = <String, List<CloudFile>>{};
     _albumNames = {};
     for (final file in files) {
@@ -159,6 +178,7 @@ class PhoneTimeline {
       isDirectory: false,
       contentType: photo.isVideo ? 'video/*' : 'image/*',
       size: photo.size,
+      favorite: photo.favorite,
       modified: photo.taken,
       taken: photo.taken,
       captureDay: day.millisecondsSinceEpoch ~/ 86400000,

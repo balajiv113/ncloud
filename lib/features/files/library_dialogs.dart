@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../app/app_controller.dart';
 import '../../core/ui/messages.dart';
 import '../../models.dart';
+import '../phone/phone_source.dart';
 
 class NameDialog extends StatefulWidget {
   const NameDialog({super.key, this.title = 'New folder', this.initial = ''});
@@ -63,13 +64,24 @@ Future<void> shareFile(
   AppController controller,
   CloudFile file,
 ) async {
+  PhoneVideo? staged;
   try {
-    final output = await controller.download(file);
+    if (file.onPhone case final local?) {
+      final actions = controller.phone.actions;
+      if (actions == null) {
+        throw const FormatException(
+          'This photo cannot be shared from the phone.',
+        );
+      }
+      staged = await (await actions.original(local.id)).named(file.name);
+    }
+    final output = staged?.file ?? await controller.download(file);
     if (!context.mounted) return;
     final box = context.findRenderObject() as RenderBox?;
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(output.path)],
+        fileNameOverrides: staged == null ? null : [file.name],
         sharePositionOrigin: box == null
             ? null
             : box.localToGlobal(Offset.zero) & box.size,
@@ -77,5 +89,7 @@ Future<void> shareFile(
     );
   } catch (e) {
     if (context.mounted) showError(context, e);
+  } finally {
+    await staged?.release();
   }
 }

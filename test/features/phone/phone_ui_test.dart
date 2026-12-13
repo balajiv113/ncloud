@@ -20,7 +20,9 @@ import 'package:ncloud/features/phone/phone_photo.dart';
 import 'package:ncloud/features/phone/phone_source.dart';
 import 'package:ncloud/features/phone/phone_tile.dart';
 import 'package:ncloud/features/phone/phone_timeline.dart';
-import 'package:ncloud/features/phone/phone_viewer.dart';
+import 'package:ncloud/features/viewer/asset_viewer.dart';
+import 'package:ncloud/models.dart';
+import '../../support/sample_library.dart';
 import 'package:ncloud/providers/nextcloud/nextcloud_client.dart';
 
 import '../../app_test.dart' show MemoryStore;
@@ -30,10 +32,24 @@ final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 );
 
-class _Source implements PhoneSource {
+class _Source implements PhoneSource, PhoneMediaActions {
   _Source(this.photoList);
   final List<PhonePhoto> photoList;
   final asked = <String>[];
+  @override
+  Future<bool> favorite(String id, bool value) async {
+    asked.add('favorite:$id:$value');
+    return true;
+  }
+
+  @override
+  Future<bool> trash(String id) async {
+    asked.add('trash:$id');
+    return true;
+  }
+
+  @override
+  Future<PhoneVideo> original(String id) async => throw UnimplementedError();
 
   @override
   Future<LibraryPermission> permission() async => LibraryPermission.granted;
@@ -97,6 +113,94 @@ PhoneTimeline overlay(PhoneSource source, Map<String, BackupState> states) =>
     );
 
 void main() {
+  Widget viewer(PhoneTimeline phone) {
+    final app = AppController(
+      store: MemoryStore(),
+      client: SampleLibrary(),
+      phoneTimeline: phone,
+    )..account = account;
+    addTearDown(app.dispose);
+    return AssetViewer(files: phone.files, initialIndex: 0, controller: app);
+  }
+
+  testWidgets(
+    'View all shows only its section and Back preserves the expanded device list',
+    (tester) async {
+      final phone = overlay(
+        _Source([photo('a', 1, album: 'Device shots')]),
+        {},
+      );
+      await phone.load();
+      final app =
+          AppController(
+              store: MemoryStore(),
+              client: SampleLibrary(),
+              phoneTimeline: phone,
+            )
+            ..account = account.withPhotoRoot(['Photos'])
+            ..timelineIndexAvailable = false;
+      await pumpSampleLibrary(tester, controller: app);
+      await tester.tap(find.byTooltip('Albums'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('View all Albums')));
+      await tester.pumpAndSettle();
+      expect(find.text('Device shots'), findsNothing);
+      expect(find.text('Best days'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      final more = find.byKey(const ValueKey('View all On this device'));
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.text('Best days'), findsNothing);
+      expect(find.text('Device shots'), findsOneWidget);
+      await tester.tap(find.text('Device shots'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Best days'), findsNothing);
+      expect(find.text('Device shots'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'viewer pages from phone to cloud without showing cloud actions on a phone original',
+    (tester) async {
+      final phone = overlay(_Source([photo('local', 1)]), {
+        'local': BackupState.waiting,
+      });
+      await phone.load();
+      final c = AppController(
+        store: MemoryStore(),
+        client: SampleLibrary(),
+        phoneTimeline: phone,
+      )..account = account;
+      addTearDown(c.dispose);
+      final files = <CloudFile>[
+        phone.files.single,
+        sampleFiles().firstWhere((file) => file.isImage),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AssetViewer(files: files, initialIndex: 0, controller: c),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Waiting to back up'), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsNothing);
+      await tester.tap(find.byTooltip('Details'));
+      await tester.pumpAndSettle();
+      expect(find.text('On this phone · Camera'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(PageView), const Offset(-640, 0));
+      await tester.pumpAndSettle();
+      expect(find.text(files.last.name), findsOneWidget);
+      expect(find.byTooltip('Delete'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('a phone photo shows its thumbnail and says where it stands', (
     tester,
   ) async {
@@ -140,32 +244,26 @@ void main() {
   });
 
   testWidgets(
-    'the viewer swipes between phone photos and offers no cloud action',
+    'the shared viewer offers device actions, respects cancellation and pages normally',
     (tester) async {
       final source = _Source([photo('a', 2), photo('b', 1)]);
       final phone = overlay(source, {'a': BackupState.waiting});
       await phone.load();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: PhoneViewer(files: phone.files, initialIndex: 0, phone: phone),
-        ),
-      );
+      await tester.pumpWidget(MaterialApp(home: viewer(phone)));
       await tester.pump();
       expect(find.text('a.jpg'), findsOneWidget);
       expect(find.textContaining('Waiting to back up'), findsWidgets);
-      for (final cloudAction in [
-        Icons.favorite_border,
-        Icons.share,
-        Icons.delete_outline,
-        Icons.download,
-      ]) {
-        expect(find.byIcon(cloudAction), findsNothing);
-      }
-      // The header is only a strip across the top, so a swipe reaches the pages.
-      expect(
-        tester.getSize(find.byType(DecoratedBox).first).height,
-        lessThan(120),
-      );
+      expect(find.byTooltip('Share original'), findsOneWidget);
+      expect(find.byTooltip('Back up this album'), findsOneWidget);
+      await tester.tap(find.byTooltip('Add favorite'));
+      await tester.pumpAndSettle();
+      expect(source.asked, contains('favorite:a:true'));
+      expect(find.byTooltip('Remove favorite'), findsOneWidget);
+      await tester.tap(find.byTooltip('Move to phone trash'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep'));
+      await tester.pumpAndSettle();
+      expect(source.asked, isNot(contains('trash:a')));
       await tester.drag(find.byType(PageView), const Offset(-700, 0));
       await tester.pumpAndSettle();
       expect(find.text('b.jpg'), findsOneWidget);
@@ -177,11 +275,7 @@ void main() {
     Future<PhoneTimeline> opened(WidgetTester tester, _Source source) async {
       final phone = overlay(source, {});
       await phone.load();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: PhoneViewer(files: phone.files, initialIndex: 0, phone: phone),
-        ),
-      );
+      await tester.pumpWidget(MaterialApp(home: viewer(phone)));
       await tester.pump();
       return phone;
     }

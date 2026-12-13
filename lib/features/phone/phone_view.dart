@@ -33,12 +33,13 @@ class PhoneView {
   Set<int> _cloudDays = const {};
 
   /// How many of the photos are in each state.
-  Map<BackupState, int> get counts {
+  late final Map<BackupState, int> counts = _counts();
+  Map<BackupState, int> _counts() {
     final counts = <BackupState, int>{};
     for (final file in files) {
       counts.update(file.onPhone!.state, (n) => n + 1, ifAbsent: () => 1);
     }
-    return counts;
+    return Map.unmodifiable(counts);
   }
 
   /// The cloud's [cloud] photos with these laid in by date.
@@ -53,9 +54,9 @@ class PhoneView {
   /// The cloud's days with these added, so a day only the phone has gets a
   /// section of its own and the others count both.
   List<TimelineDay> days(List<TimelineDay> cloud) {
-    _cloudDays = {for (final day in cloud) day.id};
     if (_perDay.isEmpty) return cloud;
     if (identical(_daysFrom, cloud)) return _mergedDays!;
+    _cloudDays = {for (final day in cloud) day.id};
     _daysFrom = cloud;
     final counts = {for (final day in cloud) day.id: day.count};
     _perDay.forEach(

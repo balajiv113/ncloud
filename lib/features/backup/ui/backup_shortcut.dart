@@ -6,8 +6,13 @@ import 'folder_backup_screen.dart';
 
 /// Only this strip listens to transfer progress, not the entire photo grid.
 class BackupShortcut extends StatelessWidget {
-  const BackupShortcut({super.key, required this.controller});
+  const BackupShortcut({
+    super.key,
+    required this.controller,
+    this.compact = false,
+  });
   final AppController controller;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -40,9 +45,9 @@ class BackupShortcut extends StatelessWidget {
         final empty = sync.pairs.isEmpty;
         final offer = controller.offerBackup && empty && !problem;
         final (icon, title) = switch (progress) {
-          BackupNumbers(cloudChecked: final checked?) => (
+          final p? when p.cloudChecked != null => (
             Icons.cloud_sync_outlined,
-            'Checking cloud copies · ${formatCount(checked)} of ${formatCount(progress.toUpload)}',
+            'Checking cloud copies · ${p.progressLine}',
           ),
           final p? => (
             Icons.cloud_upload_outlined,
@@ -68,6 +73,36 @@ class BackupShortcut extends StatelessWidget {
           );
         }
 
+        if (compact) {
+          return IconButton(
+            key: const ValueKey('backup-status'),
+            tooltip: title,
+            onPressed: open,
+            icon: Stack(
+              alignment: Alignment.center,
+              children: [
+                if (progress != null)
+                  SizedBox.square(
+                    dimension: 32,
+                    child: ExcludeSemantics(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        value: progress.stageFraction,
+                      ),
+                    ),
+                  ),
+                Icon(
+                  icon,
+                  size: progress == null ? 24 : 18,
+                  color: problem && progress == null
+                      ? colors.error
+                      : colors.primary,
+                ),
+              ],
+            ),
+          );
+        }
+        if (!offer && !problem && !paused) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
           child: Material(
@@ -93,8 +128,7 @@ class BackupShortcut extends StatelessWidget {
                       ? const Text(
                           'Save photos and videos to Nextcloud. Originals stay on your phone.',
                         )
-                      : progress?.cloudChecked != null ||
-                            progress?.progressLine == null
+                      : progress?.progressLine == null
                       ? null
                       : Text('${progress!.progressLine} files'),
                   trailing: offer

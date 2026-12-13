@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/library_scope.dart';
+import '../../app/browse_target.dart';
 import '../files/file_actions.dart';
 import 'album_context.dart';
 import 'subfolder_paths.dart';
@@ -16,11 +17,11 @@ class AlbumHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = scope.controller;
     return AlbumContext(
-      itemCount: c.items.where((f) => f.isMedia).length,
+      itemCount: c.timelineItems.where((f) => f.isMedia).length,
       includesSubfolders: c.albumIncludesSubfolders,
       subfolders: subfolderPaths(c.items, c.directory),
       selected: scope.view.subfolder,
-      canManageFolder: c.directory.isNotEmpty,
+      canManageFolder: c.directory.isNotEmpty && c.target is! PhoneAlbumTarget,
       onSelect: scope.selectSubfolder,
       onOpenInDrive: () {
         scope.reset();

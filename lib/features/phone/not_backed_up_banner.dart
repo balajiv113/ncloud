@@ -33,28 +33,36 @@ class NotBackedUpBanner extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.cloud_off_outlined),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Not backed up'),
-                    Text(
-                      summary(controller.phoneView.counts),
-                      style: Theme.of(context).textTheme.bodySmall,
+              Row(
+                children: [
+                  const Icon(Icons.cloud_off_outlined),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Not backed up'),
+                        Text(
+                          summary(controller.phoneView.counts),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               TextButton(
                 onPressed: () => Navigator.push<void>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => FolderBackupScreen(controller: controller),
+                    builder: (_) => FolderBackupScreen(
+                      controller: controller,
+                      suggestedAlbum: controller.directory.lastOrNull,
+                    ),
                   ),
                 ),
                 child: const Text('Choose what to back up'),

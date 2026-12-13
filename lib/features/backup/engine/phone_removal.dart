@@ -66,13 +66,41 @@ class RemovalPlan {
 
   int get bytes => removable.fold(
     0,
-    (sum, f) => sum + (f.entry.size > 0 ? f.entry.size : 0),
+    (sum, f) => sum + (f.entry.size > 0 ? f.entry.size : f.receipt.size ?? 0),
   );
 
   int keptFor(KeepReason reason) =>
       kept.where((k) => k.reason == reason).length;
 
   bool get isEmpty => removable.isEmpty;
+
+  /// Keep every component of a Live Photo together when filtering the plan.
+  RemovalPlan filtered({
+    DateTime? cutoff,
+    bool keepFavorites = false,
+    bool largeVideos = false,
+  }) {
+    bool excluded(RemovableFile f) =>
+        (keepFavorites && f.entry.favorite != false) ||
+        (largeVideos &&
+            (!f.entry.contentType.startsWith('video/') ||
+                (f.receipt.size ?? f.entry.size) < 100 * 1024 * 1024)) ||
+        (cutoff != null &&
+            (f.entry.modified <= 0 ||
+                f.entry.modified >= cutoff.millisecondsSinceEpoch));
+    final protected = {
+      for (final file in removable)
+        if (excluded(file) && file.entry.id != null) file.entry.id,
+    };
+    return RemovalPlan(
+      target: target,
+      kept: kept,
+      removable: [
+        for (final file in removable)
+          if (!excluded(file) && !protected.contains(file.entry.id)) file,
+      ],
+    );
+  }
 }
 
 /// The outcome of removing, which may have stopped early.
@@ -233,11 +261,15 @@ Future<RemovalPlan> verify({
     // The revision is the quick proof. A file that was moved, or touched by
     // the server, has a new one, so its checksum is compared instead: the same
     // checksum is the same file.
-    if (_bare(onServer.etag) != _bare(parts.first)) {
+    if (pair.trustNameSize ||
+        _bare(parts.first).isEmpty ||
+        _bare(onServer.etag) != _bare(parts.first)) {
       final why = await _checksumProblem(client, session, pair, receipt);
       if (why != null) {
         reasons[key] = KeepReason.notOnServer;
-        details[key] = 'the server revision differs and $why';
+        details[key] = pair.trustNameSize
+            ? 'Content could not be confirmed: $why'
+            : 'the server revision differs and $why';
         continue;
       }
     }
@@ -305,11 +337,24 @@ Future<RemovalResult> removeFromPhone({
   void Function(int removed, int total)? onProgress,
   bool Function()? shouldStop,
 }) async {
+  // Group a Live Photo and its motion resource before dividing the work into
+  // system prompts. Neither half can be approved in a different batch.
+  final groups = <Object, List<RemovableFile>>{};
+  for (final f in plan.removable) {
+    groups.putIfAbsent(f.entry.id ?? f, () => []).add(f);
+  }
+  final batches = <List<RemovableFile>>[];
+  for (final group in groups.values) {
+    if (batches.isEmpty || batches.last.length + group.length > removalBatch) {
+      batches.add([]);
+    }
+    batches.last.addAll(group);
+  }
   final all = plan.removable;
   var removed = 0;
   var bytes = 0;
   onProgress?.call(0, all.length);
-  for (var i = 0; i < all.length; i += removalBatch) {
+  for (final batch in batches) {
     if (shouldStop?.call() ?? false) {
       return RemovalResult(
         removed: removed,
@@ -318,14 +363,26 @@ Future<RemovalResult> removeFromPhone({
         reason: 'Stopped. What was removed stays removed.',
       );
     }
-    final batch = all.skip(i).take(removalBatch).toList();
     // Look again: the phone and the server may both have changed.
     final fresh = await access.list(pair.folder.token, plan.target.path);
     final byName = {for (final e in fresh) e.name: e};
+    final ids = {
+      for (final f in batch)
+        if (f.entry.id != null) f.entry.id,
+    };
+    final names = {for (final f in batch) f.path.last};
+    final extraPart = fresh.any(
+      (e) => ids.contains(e.id) && !names.contains(e.name),
+    );
     final again = <({List<String> path, DeviceEntry entry})>[];
     for (final f in batch) {
       final entry = byName[f.path.last];
-      if (entry != null) again.add((path: f.path, entry: entry));
+      if (entry != null &&
+          entry.version == f.entry.version &&
+          entry.favorite == f.entry.favorite &&
+          entry.id == f.entry.id) {
+        again.add((path: f.path, entry: entry));
+      }
     }
     final checked = await verify(
       client: client,
@@ -335,7 +392,7 @@ Future<RemovalResult> removeFromPhone({
       target: plan.target,
       files: again,
     );
-    if (checked.removable.length != batch.length) {
+    if (extraPart || checked.removable.length != batch.length) {
       return RemovalResult(
         removed: removed,
         bytes: bytes,
@@ -345,13 +402,21 @@ Future<RemovalResult> removeFromPhone({
             'Check again.',
       );
     }
+    if (shouldStop?.call() ?? false) {
+      return RemovalResult(
+        removed: removed,
+        bytes: bytes,
+        stopped: true,
+        reason: 'Stopped before the next confirmation.',
+      );
+    }
     final gone = await remover.moveToTrash(pair.folder.token, [
       for (final f in checked.removable) (path: f.path, entry: f.entry),
     ]);
     removed += gone.length;
     for (final f in checked.removable) {
       if (gone.any((p) => jsonEncode(p) == jsonEncode(f.path))) {
-        bytes += f.entry.size > 0 ? f.entry.size : 0;
+        bytes += f.entry.size > 0 ? f.entry.size : f.receipt.size ?? 0;
       }
     }
     onProgress?.call(removed, all.length);

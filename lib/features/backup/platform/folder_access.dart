@@ -79,6 +79,7 @@ class DeviceEntry {
     this.contentType = '',
     this.revision,
     this.id,
+    this.favorite,
   });
   final String name;
   final bool directory;
@@ -86,6 +87,7 @@ class DeviceEntry {
   final int modified;
   final String contentType;
   final String? revision;
+  final bool? favorite;
 
   /// The provider's own id for the file, when it has one. It lets the file be
   /// opened directly instead of being searched for by name in its folder.
@@ -442,6 +444,7 @@ class NativeFolderAccess
     value['modified'] as int,
     contentType: value['contentType'] as String? ?? '',
     revision: value['revision'] as String?,
+    favorite: value['favorite'] as bool?,
     id: value['id'] as String?,
   );
 

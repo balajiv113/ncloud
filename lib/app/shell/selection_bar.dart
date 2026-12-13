@@ -7,9 +7,11 @@ class SelectionBar extends StatelessWidget {
     required this.busy,
     required this.onAction,
     required this.onDone,
+    this.allowAlbum = false,
   });
 
   final bool busy;
+  final bool allowAlbum;
 
   /// Receives `favorite`, `move`, `copy` or `delete`.
   final ValueChanged<String> onAction;
@@ -22,11 +24,17 @@ class SelectionBar extends StatelessWidget {
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: Padding(
         padding: const EdgeInsets.all(8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        child: Wrap(
+          alignment: WrapAlignment.spaceEvenly,
           children: [
             for (final (action, label, icon) in [
               ('favorite', 'Favorite selected', Icons.favorite_border),
+              if (allowAlbum)
+                (
+                  'album',
+                  'Add selected to album',
+                  Icons.add_photo_alternate_outlined,
+                ),
               (
                 'move',
                 'Move selected to album',

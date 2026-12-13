@@ -34,6 +34,7 @@ struct BackupAsset {
   let identifier: String
   let modified: Date
   let resources: [BackupResource]
+  var favorite: Bool = false
 }
 
 protocol AlbumPhotoSource {
@@ -120,7 +121,7 @@ final class PhotoKitAlbumSource: AlbumPhotoSource {
     }
     return BackupAsset(identifier: asset.localIdentifier,
                        modified: asset.modificationDate ?? asset.creationDate ??
-                         Date(timeIntervalSince1970: 1), resources: resources)
+                          Date(timeIntervalSince1970: 1), resources: resources, favorite: asset.isFavorite)
   }
 
   func writeOriginal(asset: String, resource: BackupResource, to url: URL,
@@ -324,7 +325,7 @@ final class AlbumBackupService {
     snapshotLock.unlock()
     return pairs.map { asset, resource in
       ["name": Self.filename(asset, resource), "id": asset.identifier,
-       "directory": false, "size": resource.size,
+       "directory": false, "size": resource.size, "favorite": asset.favorite,
        "modified": max(Int64(1), Int64(asset.modified.timeIntervalSince1970 * 1000)),
        "contentType": UTType(resource.uti)?.preferredMIMEType ?? "application/octet-stream",
        "revision": Self.revision(asset, resource)]
@@ -679,6 +680,7 @@ enum PhonePhotoList {
       let fallback = asset.mediaType == .video ? "video/mp4" : "image/jpeg"
       return [
         "id": asset.localIdentifier,
+        "favorite": asset.isFavorite,
         "name": resource?.originalFilename ?? "photo",
         // Photos does not say how big an original is without reading it.
         "size": Int64(-1),

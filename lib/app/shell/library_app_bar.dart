@@ -19,6 +19,7 @@ class LibraryAppBar extends StatelessWidget {
     required this.onToggleSearch,
     required this.onViewOptions,
     required this.onSettings,
+    this.backup,
   });
 
   /// Text shown when not searching: the selection count, a nested view's
@@ -39,6 +40,7 @@ class LibraryAppBar extends StatelessWidget {
   final VoidCallback onToggleSearch;
   final VoidCallback onViewOptions;
   final VoidCallback onSettings;
+  final Widget? backup;
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +51,7 @@ class LibraryAppBar extends StatelessWidget {
       automaticallyImplyLeading: false,
       leading: showBack
           ? IconButton(
+              key: const ValueKey('library-back'),
               tooltip: selecting ? 'Cancel selection' : 'Back',
               onPressed: busy ? null : onBack,
               icon: Icon(selecting ? Icons.close : Icons.arrow_back),
@@ -89,12 +92,15 @@ class LibraryAppBar extends StatelessWidget {
             onPressed: onToggleSearch,
           ),
           IconButton(
+            key: const ValueKey('view-options'),
             tooltip: 'View options',
             onPressed: onViewOptions,
             icon: const Icon(Icons.tune_rounded),
           ),
-          if (showSettings)
+          if (!searching && backup != null) backup!,
+          if (showSettings && !searching)
             IconButton(
+              key: const ValueKey('settings'),
               tooltip: 'Settings',
               onPressed: onSettings,
               icon: CircleAvatar(

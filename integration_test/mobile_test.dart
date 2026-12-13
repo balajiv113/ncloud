@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,6 +20,7 @@ import 'package:ncloud/features/backup/model/backup_schedule.dart';
 import 'package:ncloud/features/backup/background/android_backup.dart';
 import 'package:ncloud/features/backup/platform/device_library.dart';
 import 'package:ncloud/features/phone/phone_source.dart';
+import 'package:ncloud/features/phone/phone_timeline.dart';
 
 import '../test/app_test.dart' show MemoryStore;
 import '../test/features/backup/backup_controller_test.dart' show CloudFolders;
@@ -31,11 +33,15 @@ Future<void> main() async {
   late Directory cacheRoot;
   late ValueNotifier<AppController> current;
   var listings = 0;
+  final firstFrame = Completer<void>();
   final permissionStatus = ValueNotifier<String>('Mobile integration');
   AppController createController() =>
       AppController(
           store: MemoryStore(),
           client: createClient(() => listings++),
+          // The native photo contract is exercised explicitly below. Don't
+          // trigger an unrelated permission dialog while seeding Drive.
+          phoneTimeline: PhoneTimeline.none(),
           cache: cache,
         )
         ..account = account
@@ -43,6 +49,7 @@ Future<void> main() async {
   enableFlutterDriverExtension(
     handler: (message) async {
       if (message == 'platform') return Platform.operatingSystem;
+      await firstFrame.future;
       if (message == 'nativeContract') return _testNativeContract();
       if (message == 'reopen') {
         controller.dispose();
@@ -105,6 +112,7 @@ Future<void> main() async {
   controller = createController();
   await controller.load();
   current = ValueNotifier(controller);
+  WidgetsBinding.instance.addPostFrameCallback((_) => firstFrame.complete());
   runApp(
     MaterialApp(
       home: Scaffold(

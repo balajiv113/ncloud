@@ -88,6 +88,35 @@ void main() {
   });
 
   group('a very large folder', () {
+    test(
+      'a fresh install reconciles ten thousand existing photos without uploading',
+      () async {
+        for (var i = 0; i < 10000; i++) {
+          final data = bytes(i);
+          device.add('img$i.jpg', data);
+          server.put('Backup/Camera/img$i.jpg', data, sha1: sha1Of(data));
+        }
+        await SyncEngine(
+          client: server,
+          access: _KnownChecksums(device),
+          journal: journal,
+          progress: progress,
+          check: (_) {},
+          onChanged: () {},
+          maxUploads: 4,
+        ).run(account, pair());
+        expect(progress.recognised, 10000);
+        expect(server.checksumListings, 1);
+        expect(server.uploads, 0);
+        expect(device.staging.listSync(), isEmpty);
+        await run();
+        expect(progress.alreadyBackedUp, 10000);
+        expect(device.exports, 10000);
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+      skip: !const bool.fromEnvironment('LARGE_LIBRARY'),
+    );
+
     test('costs the server nothing per file', () async {
       for (var i = 0; i < 1500; i++) {
         device.add('IMG_$i.jpg', bytes(i), modified: 1700000000000 + i);

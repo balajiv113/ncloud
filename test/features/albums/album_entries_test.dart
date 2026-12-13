@@ -30,10 +30,7 @@ void main() {
     CloudAlbum(name: 'Aaa', reference: ['a'], count: 0),
   ];
 
-  List<AlbumEntry> list({
-    String query = '',
-    LibrarySort sort = LibrarySort.size,
-  }) => albumEntries(
+  List<AlbumEntry> list({String query = '', LibrarySort? sort}) => albumEntries(
     smart: smart,
     shared: shared,
     server: server,
@@ -86,6 +83,10 @@ void main() {
       list().firstWhere((e) => e.kind == AlbumKind.shared).kindLabel,
       'Shared with you',
     );
+  });
+
+  test('known item counts sort before albums with unknown counts', () {
+    expect(list(sort: LibrarySort.size).first.name, 'Best days');
   });
 
   test('names sort alphabetically across every source', () {

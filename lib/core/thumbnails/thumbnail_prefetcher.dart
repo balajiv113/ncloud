@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import '../../models.dart';
 import 'preview_batcher.dart';
@@ -47,7 +48,7 @@ class ThumbnailPrefetcher {
   final int batchSize;
   final Duration delay;
 
-  final List<CloudFile> _queue = [];
+  final _queue = Queue<CloudFile>();
   final Set<String> _known = {};
   Timer? _timer;
   bool _running = false;
@@ -88,8 +89,10 @@ class ThumbnailPrefetcher {
     }
     _running = true;
     final session = account();
-    final batch = _queue.take(batchSize).toList();
-    _queue.removeRange(0, batch.length);
+    final batch = [
+      for (var i = 0; i < batchSize && _queue.isNotEmpty; i++)
+        _queue.removeFirst(),
+    ];
     try {
       await Future.wait([
         for (final file in batch)

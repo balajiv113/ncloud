@@ -19,6 +19,7 @@ import 'backup_preview.dart';
 import 'file_mark.dart';
 import 'pair_policy.dart';
 import 'sync_errors.dart';
+import 'failure_policy.dart';
 import '../state/sync_journal.dart';
 import '../platform/sync_run_lock.dart';
 
@@ -176,10 +177,14 @@ class SyncRunner {
         if (!locked) {
           throw StateError('Another manual or scheduled backup is running.');
         }
+        progress.note('Backup started');
         await journal.writeState(pair.id, {
           ...progress.toJson(),
           'phase': 'Starting backup',
           'status': 'running',
+          'manual': !headless && pair.schedule == null,
+          'runRevision': pair.revision,
+          'pausedUntil': null,
           'started': DateTime.now().toUtc().toIso8601String(),
           'finished': null,
           'error': null,
@@ -192,6 +197,7 @@ class SyncRunner {
         _backgroundRequested =
             !headless && service != null && await service.permission();
         if (!headless && service != null && !_backgroundRequested) {
+          progress.note('Notifications off · keep the app open during backup');
           progress.notificationsOff = true;
         }
         if (_backgroundRequested) {
@@ -225,6 +231,12 @@ class SyncRunner {
             prefetch: 3,
           ).run(session, pair);
         }
+        if (progress.connectionFailed) {
+          throw const CloudException(
+            'Connection interrupted. Completed transfers are saved.',
+            retryable: true,
+          );
+        }
         pair.lastRun = DateTime.now();
         await journal.completed(pair.id, pair.lastRun!);
         progress.phase = progress.problems == 0
@@ -238,7 +250,13 @@ class SyncRunner {
         error = backgroundReason;
       } on Object catch (e) {
         final described = describeSyncError(e, phase: progress.phase);
-        errorCode = described.code;
+        errorCode = e is CloudException && e.statusCode == 401
+            ? 'reconnect'
+            : e is WifiUnavailable
+            ? 'wifi'
+            : classifyFailure(e) == FailureKind.transient
+            ? 'network'
+            : described.code;
         error = described.message;
         progress.phase = 'Needs attention';
       } finally {
@@ -329,6 +347,9 @@ class SyncRunner {
 
   /// Records how the run ended and reads the state back.
   Future<Map<String, dynamic>> _settle(FolderPair pair) async {
+    progress.note(
+      '${progress.transferred} uploaded · ${progress.alreadyBackedUp + progress.recognised + progress.moved} already saved · ${progress.problems} need attention',
+    );
     // The reason a file could not be backed up, for the first line on screen.
     final firstFailure = progress.problems == 0
         ? null
@@ -342,6 +363,11 @@ class SyncRunner {
           ? 'partial'
           : 'success',
       'phase': progress.phase,
+      if (_stop && !headless && foreground() && pair.schedule != null)
+        'pausedUntil': pair.schedule!
+            .next(DateTime.now())
+            .toUtc()
+            .toIso8601String(),
       'error': error,
       'errorCode': errorCode,
       'firstFailure': firstFailure,

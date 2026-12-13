@@ -7,6 +7,7 @@ import '../../shared/ui/media_tile.dart';
 import '../phone/phone_tile.dart';
 import '../people/people_bubble.dart';
 import 'album_entries.dart';
+import 'album_editor.dart';
 import '../../app/browse_target.dart';
 import '../../app/shell/library_view.dart';
 
@@ -17,6 +18,7 @@ class AlbumHomeActions {
     required this.openAlbum,
     required this.openPerson,
     required this.expandAlbums,
+    required this.expandPhoneAlbums,
     required this.expandPeople,
     required this.openMap,
     required this.openCollection,
@@ -26,6 +28,7 @@ class AlbumHomeActions {
   final void Function(AlbumEntry album) openAlbum;
   final void Function(RecognizedPerson person) openPerson;
   final VoidCallback expandAlbums;
+  final VoidCallback expandPhoneAlbums;
   final VoidCallback expandPeople;
   final VoidCallback openMap;
   final void Function(Destination destination) openCollection;
@@ -42,6 +45,7 @@ class AlbumHomeSlivers extends StatelessWidget {
     required this.sort,
     required this.expanded,
     required this.showPeople,
+    required this.showPhoneAlbums,
     required this.actions,
   });
 
@@ -50,6 +54,7 @@ class AlbumHomeSlivers extends StatelessWidget {
   final LibrarySort sort;
   final bool expanded;
   final bool showPeople;
+  final bool showPhoneAlbums;
   final AlbumHomeActions actions;
 
   @override
@@ -69,7 +74,7 @@ class AlbumHomeSlivers extends StatelessWidget {
         sort: sort,
         phoneAlbums: controller.phone.albums,
       ),
-    ).home(showPeople: showPeople),
+    ).home(showPeople: showPeople, showPhoneAlbums: showPhoneAlbums),
   );
 }
 
@@ -203,6 +208,12 @@ class _AlbumSections {
                   ),
                 ),
               ),
+              if (title == 'Albums' && c.canEditAlbums)
+                IconButton(
+                  tooltip: 'New album',
+                  onPressed: c.busy ? null : () => editAlbum(context, c),
+                  icon: const Icon(Icons.add),
+                ),
               if (expand != null)
                 TextButton(
                   key: ValueKey('View all $title'),
@@ -289,16 +300,21 @@ class _AlbumSections {
     ),
   );
 
-  Widget _albumArtwork(AlbumEntry album) => album.cover == null
-      ? ColoredBox(
-          color: Theme.of(context).colorScheme.primaryContainer,
-          child: Center(child: Icon(_icon(album.kind), size: 38)),
-        )
-      : ExcludeSemantics(
-          child: album.cover!.onPhone == null
-              ? MediaTile(file: album.cover!, controller: c)
-              : PhoneTile(file: album.cover!, thumbnails: c.phone.thumbnails!),
-        );
+  Widget _albumArtwork(AlbumEntry album) {
+    final cover = album.server == null
+        ? album.cover
+        : c.preferences.cover(album.server!);
+    return cover == null
+        ? ColoredBox(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            child: Center(child: Icon(_icon(album.kind), size: 38)),
+          )
+        : ExcludeSemantics(
+            child: cover.onPhone == null
+                ? MediaTile(file: cover, controller: c)
+                : PhoneTile(file: cover, thumbnails: c.phone.thumbnails!),
+          );
+  }
 
   /// A mark on a cover when some of the album's photos are only on the phone, in
   /// the colour that means "not backed up" everywhere else.
@@ -538,10 +554,12 @@ class _AlbumSections {
       ? 'No albums yet. Choose a photo source in View options.'
       : 'No albums found on this phone. Allow photo access to see them.';
 
-  List<Widget> home({required bool showPeople}) {
+  List<Widget> home({required bool showPeople, required bool showPhoneAlbums}) {
     if (expanded && showPeople) return _peopleSlivers(expanded: true);
     final errors = [?c.sharedAlbumError, ?c.nativeAlbumError];
     if (!expanded) {
+      final cloud = albums.where((a) => a.kind != AlbumKind.phone).toList();
+      final local = albums.where((a) => a.kind == AlbumKind.phone).toList();
       return [
         _albumSectionHeading('Pinned'),
         _pinnedCollections(),
@@ -557,9 +575,15 @@ class _AlbumSections {
             ),
           ),
         ),
-        if (albums.isNotEmpty)
-          _albumPreview(albums)
-        else
+        if (cloud.isNotEmpty) _albumPreview(cloud),
+        if (local.isNotEmpty) ...[
+          _albumSectionHeading(
+            'On this device',
+            expand: actions.expandPhoneAlbums,
+          ),
+          _albumPreview(local),
+        ],
+        if (albums.isEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -571,6 +595,9 @@ class _AlbumSections {
           ..._peopleSlivers(),
       ];
     }
+    final section = albums
+        .where((a) => (a.kind == AlbumKind.phone) == showPhoneAlbums)
+        .toList();
     return [
       SliverToBoxAdapter(
         child: Padding(
@@ -578,11 +605,11 @@ class _AlbumSections {
           child: Row(
             children: [
               Text(
-                '${albums.length} albums',
+                '${section.length} ${section.length == 1 ? 'album' : 'albums'}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(width: 8),
-              if (c.discoveringAlbums)
+              if (!showPhoneAlbums && c.discoveringAlbums)
                 const SizedBox(
                   width: 14,
                   height: 14,
@@ -592,15 +619,18 @@ class _AlbumSections {
           ),
         ),
       ),
-      if (albums.isEmpty)
+      if (section.isEmpty)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(_emptyText),
+            child: Text(
+              showPhoneAlbums ? 'No matching device albums.' : _emptyText,
+            ),
           ),
         ),
-      for (final error in errors) _errorCard(error),
-      _albumCards(albums),
+      if (!showPhoneAlbums)
+        for (final error in errors) _errorCard(error),
+      _albumCards(section),
     ];
   }
 }

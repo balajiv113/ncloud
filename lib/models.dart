@@ -203,6 +203,7 @@ class CloudFile {
   bool get isMedia => isImage || isVideo;
 
   CloudFile withFavorite(bool value) => CloudFile(
+    onPhone: onPhone,
     path: path,
     name: name,
     isDirectory: isDirectory,

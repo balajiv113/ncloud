@@ -5,6 +5,10 @@ import '../../models.dart';
 import '../../core/ui/messages.dart';
 import 'library_dialogs.dart';
 import 'share_panel.dart';
+import '../phone/phone_badge.dart';
+import '../albums/album_editor.dart';
+import '../backup/engine/phone_removal.dart';
+import '../backup/model/folder_pair.dart';
 import '../../shared/ui/folder_picker.dart';
 
 Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
@@ -15,7 +19,7 @@ Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
           'Delete ${files.length == 1 ? files.single.name : '${files.length} items'}?',
         ),
         content: const Text(
-          'This deletes the originals from your server, not just this view. Folder contents are included. Recovery depends on your server’s trash and retention settings.',
+          'This deletes the originals from your server, including folder contents. Phone originals are kept. Backup may upload them again. Recovery depends on your server’s trash settings.',
         ),
         actions: [
           TextButton(
@@ -24,12 +28,116 @@ Future<bool> confirmDelete(BuildContext context, List<CloudFile> files) async =>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
+            child: const Text('Delete from server'),
           ),
         ],
       ),
     ) ??
     false;
+
+/// A local alternative is available only for an unambiguous verified receipt.
+/// If the OS declines removal, a request for both copies stops there.
+Future<bool> deleteAsset(
+  BuildContext context,
+  AppController c,
+  CloudFile item,
+) async {
+  if (c.busy || item.readOnly) return false;
+  final session = c.account;
+  try {
+    final file = await c.resolve(item);
+    if (file.canDelete == false || file.readOnly) {
+      throw const FormatException('This item is read-only.');
+    }
+    final sync = c.activeBackup;
+    ({FolderPair pair, RemovalPlan plan})? link;
+    if (sync != null && file.isMedia) {
+      try {
+        link = await sync.deviceCopy(file);
+      } on Exception {
+        /* Only offer cloud deletion without a verified link. */
+      }
+    }
+    if (!context.mounted || !identical(session, c.account)) return false;
+    if (link == null || sync == null) {
+      return await confirmDelete(context, [file]) &&
+          context.mounted &&
+          identical(session, c.account) &&
+          await c.organize([file], 'delete');
+    }
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text('Where should ${file.name} be removed?'),
+        content: Text(
+          'This photo or video is on your phone and Nextcloud. If you keep the phone original, backup may upload it again.${sync.ios ? ' Removing it from Photos also affects devices using iCloud Photos.' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Keep both'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'phone'),
+            child: const Text('Remove from phone only'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'cloud'),
+            child: const Text('Delete from Nextcloud only'),
+          ),
+          if (file.etag?.isNotEmpty == true && !file.etag!.startsWith('W/'))
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'both'),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: const Text('Delete both copies'),
+            ),
+        ],
+      ),
+    );
+    if (action == null ||
+        !context.mounted ||
+        !identical(session, c.account) ||
+        sync.busy) {
+      return false;
+    }
+    if (action != 'cloud') {
+      final result = await sync.removeFromPhoneWith(link.pair, link.plan);
+      if (result.stopped || result.removed != 1) {
+        throw FormatException(
+          result.reason ??
+              'Phone removal cancelled. Nextcloud was not changed.',
+        );
+      }
+      await c.refreshPhone(force: true);
+      if (action == 'phone') {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Removed from phone. Nextcloud copy kept.'),
+            ),
+          );
+        }
+        return false;
+      }
+    }
+    if (!context.mounted || !identical(session, c.account)) return false;
+    final deleted = await c.organize([file], 'delete');
+    if (deleted) {
+      await sync.journal.forgetCopy(
+        link.pair.id,
+        link.plan.removable.single.receipt,
+      );
+      await c.refreshPhone(force: true);
+    }
+    return deleted;
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+    return false;
+  }
+}
 
 Future<void> fileActions(
   BuildContext context,
@@ -61,6 +169,10 @@ Future<void> fileActions(
                   file.favorite ? 'Remove favorite' : 'Add favorite',
                 ),
               if (!file.readOnly) ('link', Icons.link, 'Manage share links'),
+              if (!file.readOnly && file.isMedia && c.canEditAlbums)
+                ('album', Icons.add_photo_alternate_outlined, 'Add to album'),
+              if (file.id != null && c.activeCloudAlbum != null)
+                ('cover', Icons.image_outlined, 'Use as cover on this device'),
               if (!file.isDirectory)
                 ('download', Icons.ios_share, 'Download original & share'),
               if (!file.isDirectory)
@@ -102,6 +214,12 @@ Future<void> fileActions(
   }
   if (!context.mounted) return;
   switch (action) {
+    case 'album':
+      await editAlbum(context, c, [file]);
+    case 'cover':
+      if (c.activeCloudAlbum case final album?) {
+        c.preferences.setCover(album, file);
+      }
     case 'offline':
       try {
         await c.saveOffline(file);
@@ -152,41 +270,69 @@ Future<void> fileActions(
         }
         return;
       }
-      if (await confirmDelete(context, [file])) {
-        await c.organize([file], 'delete');
-      }
+      await deleteAsset(context, c, file);
     case 'details':
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(file.name, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 20),
-                SelectableText('/${file.path.join('/')}'),
-                const SizedBox(height: 12),
-                Text(
-                  file.isDirectory
-                      ? 'Folder'
-                      : '${file.contentType} · ${formatBytes(file.size)}',
-                ),
-                if (file.modified case final date?)
-                  Text(
-                    'Modified ${MaterialLocalizations.of(context).formatFullDate(date.toLocal())}',
-                  ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Timeline dates currently use file modification time, not EXIF capture time.',
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      await showFileDetails(context, c, file);
   }
+}
+
+Future<void> showFileDetails(
+  BuildContext context,
+  AppController c,
+  CloudFile file,
+) async {
+  final local = file.onPhone;
+  final offline = file.isDirectory || local != null
+      ? null
+      : await c.offlineCopy(file);
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(file.name, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 20),
+            SelectableText(
+              local == null
+                  ? '/${file.path.join('/')}'
+                  : 'On this phone · ${local.album}',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              file.isDirectory
+                  ? 'Folder'
+                  : [
+                      file.contentType,
+                      if (file.size > 0) formatBytes(file.size),
+                    ].where((v) => v.isNotEmpty).join(' · '),
+            ),
+            if (file.taken case final taken?)
+              Text(
+                'Captured ${MaterialLocalizations.of(context).formatFullDate(taken.toLocal())} · ${TimeOfDay.fromDateTime(taken.toLocal()).format(context)}',
+              ),
+            if (file.modified case final date? when local == null)
+              Text(
+                'Modified ${MaterialLocalizations.of(context).formatFullDate(date.toLocal())}',
+              ),
+            const SizedBox(height: 12),
+            if (local != null)
+              Text(PhoneBadge.labelOf(local.state))
+            else if (!file.isDirectory)
+              Text(
+                offline == null
+                    ? 'Nextcloud · not saved offline'
+                    : 'Nextcloud · saved offline',
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

@@ -6,13 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app_controller.dart';
+import '../../features/account/login_screen.dart';
 import '../../features/albums/album_entries.dart';
+import '../../features/albums/album_editor.dart';
 import '../browse_target.dart';
 import '../../features/timeline/change_monitor.dart';
 import 'library_view_state.dart';
 import 'library_view.dart';
 import '../../features/albums/albums_home.dart';
-import '../../features/phone/phone_viewer.dart';
 import '../../features/viewer/asset_viewer.dart';
 import '../../discovery_models.dart';
 import '../../features/settings/settings_screen.dart';
@@ -101,6 +102,8 @@ class _AppShellState extends State<AppShell>
   void initState() {
     super.initState();
     _lastDestination = c.destination;
+    _view.density = c.preferences.density;
+    c.preferences.addListener(_applyPreferences);
     _destinationAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
@@ -118,6 +121,7 @@ class _AppShellState extends State<AppShell>
 
   @override
   void dispose() {
+    c.preferences.removeListener(_applyPreferences);
     WidgetsBinding.instance.removeObserver(this);
     _changes?.dispose();
     _search.dispose();
@@ -130,6 +134,11 @@ class _AppShellState extends State<AppShell>
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != c) {
+      oldWidget.controller.preferences.removeListener(_applyPreferences);
+      c.preferences.addListener(_applyPreferences);
+      _view.density = c.preferences.density;
+    }
     _transitionTo(c.destination);
     _updateChangeMonitor(deferStart: true);
   }
@@ -337,6 +346,7 @@ class _AppShellState extends State<AppShell>
   List<CloudFile> get _visible => _view.visibleFiles(
     _view.query.isEmpty ? c.timelineItems : _withServerResults(c.timelineItems),
     drive: _drive,
+    driveSort: c.preferences.driveSort,
     collection: _collection,
   );
 
@@ -362,12 +372,7 @@ class _AppShellState extends State<AppShell>
       _resetView();
       c.openFolder(file);
     } else if (file.isMedia) {
-      // Photos only on the phone are looked at among themselves, and the cloud's
-      // among theirs: they are shown by different viewers.
-      final onPhone = file.onPhone != null;
-      final media = visible
-          .where((f) => f.isMedia && (f.onPhone != null) == onPhone)
-          .toList();
+      final media = visible.where((f) => f.isMedia).toList();
       Navigator.push(
         context,
         PageRouteBuilder<void>(
@@ -377,17 +382,11 @@ class _AppShellState extends State<AppShell>
           reverseTransitionDuration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 150),
-          pageBuilder: (_, _, _) => onPhone
-              ? PhoneViewer(
-                  files: media,
-                  initialIndex: media.indexWhere((f) => f.key == file.key),
-                  phone: c.phone,
-                )
-              : AssetViewer(
-                  files: media,
-                  initialIndex: media.indexWhere((f) => f.key == file.key),
-                  controller: c,
-                ),
+          pageBuilder: (_, _, _) => AssetViewer(
+            files: media,
+            initialIndex: media.indexWhere((f) => f.key == file.key),
+            controller: c,
+          ),
           transitionsBuilder: (_, animation, _, child) => FadeTransition(
             opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
             child: child,
@@ -399,12 +398,22 @@ class _AppShellState extends State<AppShell>
     }
   }
 
+  void _applyPreferences() {
+    if (!mounted) return;
+    if (c.preferences.density != _view.density) {
+      _changeDensity(c.preferences.density);
+    } else {
+      setState(() {});
+    }
+  }
+
   void _changeDensity(int value) {
     if (value == _view.density) return;
     final anchor = _scroll.hasClients
         ? _tracker.anchorAt(_scroll.offset)
         : null;
     setState(() => _view.density = value);
+    if (c.preferences.density != value) c.preferences.update(density: value);
     if (anchor != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scroll.hasClients) return;
@@ -438,7 +447,11 @@ class _AppShellState extends State<AppShell>
             : _album
             ? (_albumHome
                   ? (_view.albumsExpanded
-                        ? (_view.showPeople ? 'People' : 'Albums')
+                        ? (_view.showPeople
+                              ? 'People'
+                              : _view.showPhoneAlbums
+                              ? 'On this device'
+                              : 'Albums')
                         : 'Albums')
                   : c.directory.lastOrNull ?? 'Photos')
             : _drive
@@ -538,6 +551,14 @@ class _AppShellState extends State<AppShell>
                             ),
                             slivers: [
                               LibraryAppBar(
+                                backup:
+                                    c.destination == Destination.timeline &&
+                                        (Platform.isAndroid || Platform.isIOS)
+                                    ? BackupShortcut(
+                                        controller: c,
+                                        compact: true,
+                                      )
+                                    : null,
                                 title: _view.selecting
                                     ? '${_view.selected.length} selected'
                                     : title,
@@ -585,13 +606,40 @@ class _AppShellState extends State<AppShell>
                                               (c.refreshing || c.loadingMore))
                                       ? LinearProgressIndicator(
                                           minHeight: 2,
-                                          value: c.busy && c.total > 0
+                                          value: c.uploading != null
+                                              ? c.uploadProgress
+                                              : c.busy && c.total > 0
                                               ? c.completed / c.total
                                               : null,
                                         )
                                       : null,
                                 ),
                               ),
+                              if (c.uploading case final name?)
+                                SliverToBoxAdapter(
+                                  child: ListTile(
+                                    title: Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      'Uploading ${c.completed + 1} of ${c.total} · ${(c.uploadProgress * 100).floor()}%',
+                                    ),
+                                    trailing: c.total > 1
+                                        ? TextButton(
+                                            onPressed: c.stoppingUploads
+                                                ? null
+                                                : c.stopUploads,
+                                            child: Text(
+                                              c.stoppingUploads
+                                                  ? 'Stopping…'
+                                                  : 'Stop after file',
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
                               if (c.destination == Destination.timeline &&
                                   !_view.selecting &&
                                   !_view.searching &&
@@ -599,7 +647,29 @@ class _AppShellState extends State<AppShell>
                                 SliverToBoxAdapter(
                                   child: BackupShortcut(controller: c),
                                 ),
-                              if ((c.error ??
+                              if (c.offline)
+                                SliverToBoxAdapter(
+                                  child: ListTile(
+                                    leading: const Icon(
+                                      Icons.cloud_off_outlined,
+                                    ),
+                                    title: const Text('Nextcloud unavailable'),
+                                    subtitle: Text(
+                                      c.items.isEmpty
+                                          ? 'Retrying automatically.'
+                                          : 'Showing saved content. Retrying automatically.',
+                                    ),
+                                    trailing: IconButton(
+                                      tooltip: 'Retry connection',
+                                      onPressed: c.busy ? null : c.load,
+                                      icon: const Icon(Icons.refresh),
+                                    ),
+                                    onTap: c.busy
+                                        ? null
+                                        : () => _navigate(Destination.offline),
+                                  ),
+                                )
+                              else if ((c.error ??
                                       (_albumHome ? c.catalogueError : null))
                                   case final error?)
                                 SliverToBoxAdapter(
@@ -612,6 +682,15 @@ class _AppShellState extends State<AppShell>
                                           c.loading || c.loadingMore || c.busy
                                           ? null
                                           : c.load,
+                                    ),
+                                  ),
+                                ),
+                              if (c.needsReconnect)
+                                SliverToBoxAdapter(
+                                  child: Center(
+                                    child: FilledButton(
+                                      onPressed: () => reconnect(context, c),
+                                      child: const Text('Reconnect Nextcloud'),
                                     ),
                                   ),
                                 ),
@@ -656,9 +735,10 @@ class _AppShellState extends State<AppShell>
                                 AlbumHomeSlivers(
                                   controller: c,
                                   query: _view.query,
-                                  sort: _view.sort,
+                                  sort: c.preferences.albumSort,
                                   expanded: _view.albumsExpanded,
                                   showPeople: _view.showPeople,
+                                  showPhoneAlbums: _view.showPhoneAlbums,
                                   actions: _albumActions,
                                 )
                               else if (_drive)
@@ -707,7 +787,7 @@ class _AppShellState extends State<AppShell>
             ),
           ),
         ),
-        floatingActionButton: _drive && !_view.selecting
+        floatingActionButton: _drive && !_view.selecting && !c.offline
             ? FloatingActionButton(
                 tooltip: 'Add files',
                 onPressed: c.busy ? null : () => showAddFiles(context, c),
@@ -716,6 +796,11 @@ class _AppShellState extends State<AppShell>
             : null,
         bottomNavigationBar: _view.selecting
             ? SelectionBar(
+                allowAlbum:
+                    c.canEditAlbums &&
+                    _view.selected.values.every(
+                      (file) => file.isMedia && !file.readOnly,
+                    ),
                 busy: c.busy,
                 onAction: _bulk,
                 onDone: () => setState(() => _view.selected.clear()),
@@ -783,6 +868,7 @@ class _AppShellState extends State<AppShell>
     },
     openPerson: _openPerson,
     expandAlbums: () => _expandSection(),
+    expandPhoneAlbums: () => _expandSection(phone: true),
     expandPeople: () => _expandSection(people: true),
     openMap: _openMap,
     openCollection: _navigate,
@@ -805,11 +891,12 @@ class _AppShellState extends State<AppShell>
     );
   }
 
-  void _expandSection({bool people = false}) {
+  void _expandSection({bool people = false, bool phone = false}) {
     setState(() {
       _reset();
       _view.albumsExpanded = true;
       _view.showPeople = people;
+      _view.showPhoneAlbums = phone;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
@@ -821,8 +908,26 @@ class _AppShellState extends State<AppShell>
 
   Future<void> _viewOptions() => showViewOptions(
     context,
-    options: (filter: _view.filter, sort: _view.sort, density: _view.density),
+    options: (
+      filter: _view.filter,
+      sort: _drive
+          ? c.preferences.driveSort
+          : _albumHome
+          ? c.preferences.albumSort
+          : _view.sort,
+      density: _view.density,
+    ),
+    driveGrid: c.preferences.driveGrid,
+    onDriveGrid: (grid) => c.preferences.update(driveGrid: grid),
     onChanged: (options) {
+      if (_albumHome) {
+        c.preferences.update(albumSort: options.sort);
+        return;
+      }
+      if (_drive) {
+        c.preferences.update(driveSort: options.sort);
+        return;
+      }
       setState(() {
         _view.filter = options.filter;
         _view.sort = options.sort;
@@ -849,6 +954,12 @@ class _AppShellState extends State<AppShell>
         )
         .toList();
     List<String>? destination;
+    if (operation == 'album') {
+      if (await editAlbum(context, c, files) && mounted) {
+        setState(() => _view.selected.clear());
+      }
+      return;
+    }
     if (operation == 'move' || operation == 'copy') {
       destination = await chooseFolder(
         context,

@@ -14,7 +14,13 @@ import 'album_exclude_sheet.dart';
 import 'album_folders_sheet.dart';
 
 class BackupSetupScreen extends StatefulWidget {
-  const BackupSetupScreen({super.key, required this.controller, this.pair});
+  const BackupSetupScreen({
+    super.key,
+    required this.controller,
+    this.pair,
+    this.suggestedAlbum,
+  });
+  final String? suggestedAlbum;
   final AppController controller;
   final FolderPair? pair;
 
@@ -52,10 +58,24 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     _trustNameSize = pair?.trustNameSize ?? false;
     _daily = pair?.schedule != null;
     _onNewPhotos = pair?.schedule?.onNewPhotos ?? false;
+    if (widget.suggestedAlbum != null && pair == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _suggest();
+      });
+    }
     if (pair?.schedule case final schedule?) {
       _time = TimeOfDay(hour: schedule.hour, minute: schedule.minute);
     }
   }
+
+  Future<void> _suggest() => _perform(() async {
+    final source = sync.ios
+        ? (await sync.photoAlbums())
+              .where((a) => a.name == widget.suggestedAlbum)
+              .singleOrNull
+        : await sync.access.pick();
+    if (mounted && source != null) setState(() => _source = source);
+  });
 
   @override
   void dispose() {
@@ -310,6 +330,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (widget.suggestedAlbum != null && _source == null)
+          Text('Choose ${widget.suggestedAlbum} to back up just this album.'),
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(sync.ios ? 'Photos album' : 'What to back up'),
@@ -501,6 +523,26 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             onPressed: _busy
                 ? null
                 : () => _perform(() async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialog) => AlertDialog(
+                        title: const Text('Remove backup rule?'),
+                        content: const Text(
+                          'This stops future backups and removes their history. Files stay on your phone and Nextcloud.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialog, false),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialog, true),
+                            child: const Text('Remove rule'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true || !context.mounted) return;
                     await sync.forget(pair);
                     if (context.mounted) Navigator.pop(context);
                   }),

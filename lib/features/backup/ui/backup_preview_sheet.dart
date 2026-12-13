@@ -152,6 +152,19 @@ class _Body extends StatelessWidget {
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       children: [
+        if (p.destinationExists == true && !p.isEmpty) ...[
+          Semantics(
+            header: true,
+            child: Text(
+              'Existing folder found',
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          const Text(
+            'We’ll check Nextcloud for matching files first. The number to upload may be lower.',
+          ),
+          const SizedBox(height: 12),
+        ],
         if (p.isEmpty) ...[
           Text(
             p.blocked > 0
@@ -168,13 +181,14 @@ class _Body extends StatelessWidget {
         ] else ...[
           Text(
             '${formatCount(p.toUpload)} ${p.toUpload == 1 ? 'file' : 'files'}'
-            ' · ${formatSize(p.bytes)}',
+            '${p.bytes > 0 ? ' · ${formatSize(p.bytes)}' : ''}',
             style: theme.textTheme.headlineSmall,
           ),
-          Text(
-            'Estimated time at 20 Mbps: ${_BackupPreviewSheetState._estimate(p.bytes)}.',
-            style: theme.textTheme.bodySmall,
-          ),
+          if (p.bytes > 0)
+            Text(
+              'Estimated time at 20 Mbps: ${_BackupPreviewSheetState._estimate(p.bytes)}.',
+              style: theme.textTheme.bodySmall,
+            ),
         ],
         const SizedBox(height: 12),
         _Line(

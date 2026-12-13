@@ -894,12 +894,34 @@ void main() {
     device.wifi = false;
     await sync.run(value);
     expect(sync.error, contains('Wi-Fi'));
+    expect(sync.waitingToRetry(value), isTrue);
     expect(cloud.uploads, 0);
     device.wifi = true;
+    await sync.cancelRecovery(value);
+    expect(sync.waitingToRetry(value), isFalse);
+    expect((await sync.journal.state(value.id))['status'], 'paused');
     await sync.run(value);
     expect(sync.error, isNull);
     expect(cloud.uploads, 1);
   });
+
+  test(
+    'manual backup resumes when Wi-Fi returns without any screen interaction',
+    () async {
+      await device.put('only.jpg', 'source');
+      final value = await pair();
+      device.wifi = false;
+      await sync.run(value);
+      final finished = Completer<void>();
+      sync.addRunEndedListener(finished.complete);
+      device.wifi = true;
+      await finished.future.timeout(const Duration(seconds: 20));
+      expect(cloud.uploads, 1);
+      expect(sync.results[value.id]?['status'], 'success');
+      expect(sync.results[value.id]?['history'], isNotEmpty);
+      expect(sync.waitingToRetry(value), isFalse);
+    },
+  );
 
   test(
     'missing native policy handler does not request or blame folder permission',

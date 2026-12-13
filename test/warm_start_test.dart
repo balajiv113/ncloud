@@ -130,8 +130,10 @@ void main() {
       }
       expect(c.cachedPreview(beyondFirstScreen), png);
       expect(c.previewCurrent(beyondFirstScreen), isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 80));
       c.dispose();
+      // Memory is populated before the serialized thumbnail writes finish.
+      // Drain them before testing a cold reopen, even on a busy build host.
+      await cache.close();
 
       final reopened = AppController(
         store: MemoryStore(),

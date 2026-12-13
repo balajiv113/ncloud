@@ -4,6 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 import Network
 import UserNotifications
+import Photos
 import workmanager_apple
 
 @main
@@ -155,6 +156,27 @@ import workmanager_apple
             DispatchQueue.main.async {
               result(data.map { ["bytes": FlutterStandardTypedData(bytes: $0)] })
             }
+          }
+        }
+        return
+      case "mediaFavorite", "mediaTrash":
+        let trash = call.method == "mediaTrash"
+        let ids = trash ? arguments["ids"] as? [String] : (arguments["id"] as? String).map { [$0] }
+        let favorite = arguments["favorite"] as? Bool
+        guard let ids, ids.count == 1, trash || favorite != nil,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).firstObject else {
+          result(FlutterError(code: "photos_changed", message: "Photo is no longer available.", details: nil))
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          if trash { PHAssetChangeRequest.deleteAssets([asset] as NSArray) }
+          else if let favorite { PHAssetChangeRequest(for: asset).isFavorite = favorite }
+        }) { success, error in
+          DispatchQueue.main.async {
+            if let error, (error as NSError).code != PHPhotosError.userCancelled.rawValue {
+              result(Self.flutterError(error))
+            } else if trash { result(success ? ids : []) }
+            else { result(success) }
           }
         }
         return

@@ -206,7 +206,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Android setup saves patterns and removes without confirmation', (
+  testWidgets('Android setup saves patterns and confirms rule removal', (
     tester,
   ) async {
     setup();
@@ -240,6 +240,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove backup'));
+    await tester.pumpAndSettle();
+    expect(sync.pairs, hasLength(1));
+    await tester.tap(find.text('Remove rule'));
     await tester.pumpAndSettle();
     expect(sync.pairs, isEmpty);
     expect(find.byType(AlertDialog), findsNothing);

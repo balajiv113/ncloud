@@ -90,6 +90,19 @@ void main() {
       );
     });
 
+    test(
+      'a different phone id is not hidden by another matching filename and size',
+      () {
+        final states = PhoneStates([
+          mark('image:8', BackupState.backedUp, name: 'IMG_1.jpg', size: 500),
+        ]);
+        expect(
+          states.of(photo('image:9', name: 'IMG_1.jpg', size: 500)),
+          BackupState.leftOut,
+        );
+      },
+    );
+
     test('never matches on a name alone when the size is not known', () {
       final states = PhoneStates([
         mark(null, BackupState.backedUp, name: 'IMG_1.jpg', size: -1),

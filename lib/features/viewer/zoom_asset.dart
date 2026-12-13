@@ -67,14 +67,24 @@ class _ZoomViewState extends State<ZoomView>
   late final AnimationController _animation;
   Offset _tap = Offset.zero;
   bool _zoomed = false;
+  final _points = <int, Offset>{};
+  double? _span;
+  double _startScale = 1;
+  Offset _anchor = Offset.zero;
+  Matrix4Tween? _tween;
 
   @override
   void initState() {
     super.initState();
-    _animation = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    );
+    _animation =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 220),
+        )..addListener(() {
+          if (_tween case final tween?) {
+            _transform.value = tween.evaluate(_animation);
+          }
+        });
     _transform.addListener(_scaleChanged);
   }
 
@@ -90,8 +100,48 @@ class _ZoomViewState extends State<ZoomView>
   void _scaleChanged() {
     final zoomed = _transform.value.getMaxScaleOnAxis() > 1.01;
     if (zoomed == _zoomed) return;
-    _zoomed = zoomed;
-    widget.onZoomChanged?.call(zoomed);
+    setState(() => _zoomed = zoomed);
+    if (_span == null) widget.onZoomChanged?.call(zoomed);
+  }
+
+  // PageView and InteractiveViewer compete for the first horizontal movement.
+  // Lock paging on second contact, before either drag passes its threshold.
+  void _down(PointerDownEvent event) {
+    _animation.stop();
+    _points[event.pointer] = event.localPosition;
+    if (_points.length != 2) return;
+    final a = _points.values.first, b = _points.values.last;
+    _startScale = _transform.value.getMaxScaleOnAxis();
+    _anchor = _transform.toScene((a + b) / 2);
+    setState(() => _span = (a - b).distance.clamp(1.0, double.infinity));
+    widget.onZoomChanged?.call(true);
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (!_points.containsKey(event.pointer)) return;
+    _points[event.pointer] = event.localPosition;
+    final span = _span;
+    if (span == null || _points.length != 2) return;
+    final a = _points.values.first, b = _points.values.last;
+    final scale = (_startScale * (a - b).distance / span).clamp(
+      1.0,
+      ZoomView.maxScale,
+    );
+    final offset = (a + b) / 2 - _anchor * scale;
+    final size = context.size!;
+    _transform.value = Matrix4.translationValues(
+      offset.dx.clamp(size.width * (1 - scale), 0.0),
+      offset.dy.clamp(size.height * (1 - scale), 0.0),
+      0,
+    )..scaleByDouble(scale, scale, 1, 1);
+  }
+
+  void _up(PointerEvent event) {
+    _points.remove(event.pointer);
+    if (_span == null || _points.length >= 2) return;
+    if (!_zoomed) _transform.value = Matrix4.identity();
+    setState(() => _span = null);
+    widget.onZoomChanged?.call(_zoomed);
   }
 
   void _toggleZoom() {
@@ -108,23 +158,31 @@ class _ZoomViewState extends State<ZoomView>
             1,
             1,
           ));
-    final tween = Matrix4Tween(begin: from, end: to);
-    void step() => _transform.value = tween.evaluate(_animation);
-    _animation
-      ..removeListener(step)
-      ..addListener(step)
-      ..forward(from: 0).whenComplete(() => _animation.removeListener(step));
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _transform.value = to;
+      return;
+    }
+    _tween = Matrix4Tween(begin: from, end: to);
+    _animation.forward(from: 0);
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: widget.onTap,
-    onDoubleTapDown: (details) => _tap = details.localPosition,
-    onDoubleTap: _toggleZoom,
-    child: InteractiveViewer(
-      transformationController: _transform,
-      maxScale: ZoomView.maxScale,
-      child: widget.child,
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: _down,
+    onPointerMove: _move,
+    onPointerUp: _up,
+    onPointerCancel: _up,
+    child: GestureDetector(
+      onTap: widget.onTap,
+      onDoubleTapDown: (details) => _tap = details.localPosition,
+      onDoubleTap: _toggleZoom,
+      child: InteractiveViewer(
+        transformationController: _transform,
+        panEnabled: _zoomed && _span == null,
+        scaleEnabled: _span == null,
+        maxScale: ZoomView.maxScale,
+        child: widget.child,
+      ),
     ),
   );
 }

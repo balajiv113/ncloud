@@ -44,19 +44,19 @@ Future<void> showAddFiles(BuildContext context, AppController c) async {
     final destination = [...c.directory];
     final picked = await FilePicker.pickFiles();
     if (picked.isEmpty) return;
-    for (final file in picked) {
-      if (c.account != account || !listEquals(c.directory, destination)) {
-        throw const FormatException(
-          'Destination changed. Select your files again.',
-        );
-      }
-      final size = await file.length();
-      if (size == null) {
-        throw FormatException('Could not read ${file.name}.');
-      }
-      await c.upload(file.name, file.xFile.openRead(), size);
-      if (c.error != null) break;
+    if (c.account != account || !listEquals(c.directory, destination)) {
+      throw const FormatException(
+        'Destination changed. Select your files again.',
+      );
     }
+    await c.uploadQueue([
+      for (final file in picked)
+        (
+          name: file.name,
+          length: file.length,
+          open: () => file.xFile.openRead(),
+        ),
+    ]);
   } catch (e) {
     if (context.mounted) showError(context, e);
   }
