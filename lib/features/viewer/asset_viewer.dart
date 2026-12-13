@@ -9,6 +9,7 @@ import '../../models.dart';
 import '../files/library_dialogs.dart';
 import '../phone/phone_badge.dart';
 import '../phone/phone_viewer.dart';
+import '../backup/ui/folder_backup_screen.dart';
 import '../../core/ui/messages.dart';
 import 'live_photo_overlay.dart';
 import 'video_asset.dart';
@@ -37,6 +38,72 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
   Timer? _slideshow;
   CloudFile get _file => _files[_index];
   Offset? _down;
+  bool _acting = false;
+
+  Future<void> _action(Future<void> Function() work) async {
+    if (_acting || widget.controller.busy) return;
+    if (_slideshow != null) _toggleSlideshow();
+    setState(() => _acting = true);
+    try {
+      await work();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _favorite() => _action(() async {
+    final index = _index;
+    final file = _file;
+    final c = widget.controller;
+    final local = file.onPhone;
+    final changed = local == null
+        ? await c.organize([file], 'favorite', favorite: !file.favorite)
+        : await c.phone.actions!.favorite(local.id, !file.favorite);
+    if (!changed) return;
+    if (mounted) {
+      setState(() => _files[index] = file.withFavorite(!file.favorite));
+    }
+    if (local != null && mounted) await c.refreshPhone(force: true);
+  });
+
+  Future<void> _delete() => _action(() async {
+    final file = _file;
+    final c = widget.controller;
+    final local = file.onPhone;
+    if (local == null) {
+      if (await deleteAsset(context, c, file) && mounted) {
+        Navigator.pop(context);
+      }
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text('Move ${file.name} to the phone’s trash?'),
+        content: const Text(
+          'There is no verified Nextcloud backup for this item. This may be your only copy. Removing it also affects synced photo libraries such as iCloud Photos.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Move to trash'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || c.activeBackup?.busy == true) return;
+    if (await c.phone.actions!.trash(local.id) && mounted) {
+      Navigator.pop(context);
+      unawaited(c.refreshPhone(force: true));
+    }
+  });
 
   Future<void> _details() async {
     final file = _file;
@@ -57,7 +124,7 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
   void _finishSwipe(PointerUpEvent event) {
     final start = _down;
     _down = null;
-    if (_zoomed || start == null || widget.controller.busy) return;
+    if (_zoomed || start == null || widget.controller.busy || _acting) return;
     final delta = event.position - start;
     if (delta.dy.abs() < 84 || delta.dy.abs() < delta.dx.abs() * 1.8) return;
     if (delta.dy > 0) {
@@ -155,8 +222,20 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                     _index = value;
                     _zoomed = false;
                   }),
-                  itemBuilder: (_, index) => _files[index].onPhone != null
-                      ? PhoneMediaPage(
+                  itemBuilder: (_, index) => _files[index].isVideo
+                      ? VideoAsset(
+                          key: ValueKey(_files[index].key),
+                          file: _files[index],
+                          controller: widget.controller,
+                          active:
+                              index == _index &&
+                              _slideshow == null &&
+                              ModalRoute.isCurrentOf(context) != false,
+                          controlsVisible: _chrome,
+                          onTap: () => setState(() => _chrome = !_chrome),
+                        )
+                      : _files[index].onPhone != null
+                      ? PhonePhotoPage(
                           key: ValueKey(_files[index].key),
                           file: _files[index],
                           phone: widget.controller.phone,
@@ -167,15 +246,6 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                               setState(() => _zoomed = value);
                             }
                           },
-                        )
-                      : _files[index].isVideo
-                      ? VideoAsset(
-                          key: ValueKey(_files[index].key),
-                          file: _files[index],
-                          controller: widget.controller,
-                          active: index == _index && _slideshow == null,
-                          controlsVisible: _chrome,
-                          onTap: () => setState(() => _chrome = !_chrome),
                         )
                       : _photo(index),
                 ),
@@ -269,35 +339,48 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                 bottom: 0,
                 left: 0,
                 right: 0,
-                child: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Colors.black],
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Positioned.fill(
+                      top: -36,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Colors.black],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 36, 16, 12),
-                      child: Column(
-                        children: [
-                          if (_file.onPhone case final local?) ...[
-                            Text(
-                              'On this phone · ${PhoneBadge.labelOf(local.state)}',
-                              textAlign: TextAlign.center,
-                            ),
-                          ] else ...[
-                            Text(
-                              _file.isVideo
-                                  ? 'Video streams unless saved offline'
-                                  : 'Nextcloud · swipe up for details',
-                              style: const TextStyle(
-                                color: Colors.white60,
-                                fontSize: 11,
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Column(
+                          children: [
+                            if (_file.onPhone case final local?)
+                              Text(
+                                'On this phone · ${PhoneBadge.labelOf(local.state)}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              )
+                            else
+                              Text(
+                                _file.isVideo
+                                    ? 'Video streams unless saved offline'
+                                    : 'Nextcloud · swipe up for details',
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 11,
+                                ),
                               ),
-                            ),
                             const SizedBox(height: 12),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -307,90 +390,121 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                                       ? 'Remove favorite'
                                       : 'Add favorite',
                                   onPressed:
-                                      widget.controller.busy || _file.readOnly
+                                      _acting ||
+                                          widget.controller.busy ||
+                                          (_file.onPhone != null
+                                              ? widget
+                                                        .controller
+                                                        .phone
+                                                        .actions ==
+                                                    null
+                                              : _file.readOnly)
                                       ? null
-                                      : () async {
-                                          final index = _index;
-                                          final file = _files[index];
-                                          if (await widget.controller.organize(
-                                                [file],
-                                                'favorite',
-                                                favorite: !file.favorite,
-                                              ) &&
-                                              mounted) {
-                                            setState(
-                                              () => _files[index] = file
-                                                  .withFavorite(!file.favorite),
-                                            );
-                                          }
-                                        },
+                                      : _favorite,
                                   icon: Icon(
                                     _file.favorite
                                         ? Icons.favorite
                                         : Icons.favorite_border,
                                   ),
                                 ),
-                                IconButton(
-                                  tooltip: 'Share',
-                                  onPressed: _file.readOnly
-                                      ? null
-                                      : () => showModalBottomSheet<void>(
-                                          context: context,
-                                          showDragHandle: true,
-                                          isScrollControlled: true,
-                                          builder: (_) => SharePanel(
-                                            controller: widget.controller,
-                                            file: _file,
+                                if (_file.onPhone case final phone?)
+                                  IconButton(
+                                    tooltip: 'Back up this album',
+                                    icon: const Icon(
+                                      Icons.cloud_upload_outlined,
+                                    ),
+                                    onPressed: _acting
+                                        ? null
+                                        : () => Navigator.push<void>(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  FolderBackupScreen(
+                                                    controller:
+                                                        widget.controller,
+                                                    suggestedAlbum: phone.album,
+                                                  ),
+                                            ),
                                           ),
-                                        ),
-                                  icon: const Icon(Icons.link),
-                                ),
+                                  )
+                                else
+                                  IconButton(
+                                    tooltip: 'Share',
+                                    onPressed: _file.readOnly
+                                        ? null
+                                        : () => showModalBottomSheet<void>(
+                                            context: context,
+                                            showDragHandle: true,
+                                            isScrollControlled: true,
+                                            builder: (_) => SharePanel(
+                                              controller: widget.controller,
+                                              file: _file,
+                                            ),
+                                          ),
+                                    icon: const Icon(Icons.link),
+                                  ),
                                 IconButton(
-                                  tooltip: 'Download original & share',
-                                  onPressed: widget.controller.busy
+                                  tooltip: _file.onPhone == null
+                                      ? 'Download original & share'
+                                      : 'Share original',
+                                  onPressed:
+                                      _acting ||
+                                          widget.controller.busy ||
+                                          (_file.onPhone != null &&
+                                              widget.controller.phone.actions ==
+                                                  null)
                                       ? null
-                                      : () => shareFile(
-                                          context,
-                                          widget.controller,
-                                          _file,
+                                      : () => _action(
+                                          () => shareFile(
+                                            context,
+                                            widget.controller,
+                                            _file,
+                                          ),
                                         ),
                                   icon: const Icon(Icons.ios_share),
                                 ),
                                 IconButton(
-                                  tooltip: 'Delete',
+                                  tooltip: _file.onPhone == null
+                                      ? 'Delete'
+                                      : 'Move to phone trash',
                                   onPressed:
-                                      widget.controller.busy ||
-                                          _file.readOnly ||
-                                          _file.canDelete == false
+                                      _acting ||
+                                          widget.controller.busy ||
+                                          (_file.onPhone != null
+                                              ? widget
+                                                            .controller
+                                                            .phone
+                                                            .actions ==
+                                                        null ||
+                                                    widget
+                                                            .controller
+                                                            .activeBackup
+                                                            ?.busy ==
+                                                        true
+                                              : _file.readOnly ||
+                                                    _file.canDelete == false)
                                       ? null
-                                      : () async {
-                                          if (await deleteAsset(
-                                                context,
-                                                widget.controller,
-                                                _file,
-                                              ) &&
-                                              context.mounted) {
-                                            Navigator.pop(context);
-                                          }
-                                        },
+                                      : _delete,
                                   icon: const Icon(Icons.delete_outline),
                                 ),
                               ],
                             ),
-                          ],
-                          if (widget.controller.error case final error?)
-                            Text(
-                              error,
-                              style: const TextStyle(
-                                color: Colors.orangeAccent,
+                            if (widget.controller.error case final error?
+                                when !_file.isVideo)
+                              Text(
+                                error,
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                ),
                               ),
-                            ),
-                          if (widget.controller.busy)
-                            const LinearProgressIndicator(),
-                        ],
+                            if ((widget.controller.busy || _acting) &&
+                                ModalRoute.isCurrentOf(context) != false)
+                              const LinearProgressIndicator(),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             if (!_chrome)

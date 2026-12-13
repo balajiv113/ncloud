@@ -10,6 +10,7 @@ internal fun folderRoute(method: String, hasActivity: Boolean): String = when (m
     "mediaList", "mediaExport", "mediaOriginal", "mediaImage", "mediaPlayable" -> "mediaTransfer"
     "mediaThumbnail" -> "mediaThumbnail"
     "mediaTrash" -> if (hasActivity) "mediaTrash" else "headless_picker"
+    "mediaFavorite" -> if (hasActivity) "mediaFavorite" else "headless_picker"
     "acquire", "release" -> "lock"
     "list", "export", "stage", "import", "discard", "clearStaging" -> "transfer"
     else -> "unsupported"

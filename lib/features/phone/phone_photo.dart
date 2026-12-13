@@ -10,6 +10,7 @@ class PhonePhoto {
     required this.taken,
     required this.isVideo,
     required this.album,
+    this.favorite = false,
   });
 
   factory PhonePhoto.fromLibrary(LibraryItem item) => PhonePhoto(
@@ -19,6 +20,7 @@ class PhonePhoto {
     taken: DateTime.fromMillisecondsSinceEpoch(item.taken),
     isVideo: item.contentType.startsWith('video/'),
     album: albumOf(item.folder),
+    favorite: item.favorite ?? false,
   );
 
   /// The name of the album a phone folder stands for: `DCIM/Camera` is `Camera`.
@@ -38,6 +40,7 @@ class PhonePhoto {
 
   /// The album the phone keeps it in, such as `Camera` or `Screenshots`.
   final String album;
+  final bool favorite;
 
   /// What a backup that has no phone ids recognises it by, or null when the size
   /// is not known and a name alone would match the wrong photo.

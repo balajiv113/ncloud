@@ -8,6 +8,8 @@ import '../../core/cloud/cloud_backend.dart';
 import '../../core/ui/messages.dart';
 import '../../models.dart';
 import '../../shared/ui/media_tile.dart';
+import '../phone/phone_source.dart';
+import '../phone/phone_tile.dart';
 
 const _skip = Duration(seconds: 10);
 const _speeds = [0.5, 1.0, 1.5, 2.0];
@@ -44,6 +46,8 @@ class VideoAsset extends StatefulWidget {
 
 class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
   VideoPlayerController? _player;
+  PhoneVideo? _phoneVideo;
+  bool _foreground = true;
   bool _loading = false;
   bool _offline = false;
   bool _saving = false;
@@ -81,6 +85,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
     if (state != AppLifecycleState.resumed) {
       _remember();
       _player?.pause();
@@ -103,58 +108,111 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _skipHint?.cancel();
     _remember();
-    _player?.dispose();
+    unawaited(_release(_player, _phoneVideo));
     super.dispose();
   }
 
+  Future<void> _release(
+    VideoPlayerController? player,
+    PhoneVideo? video,
+  ) async {
+    try {
+      await player?.dispose();
+    } finally {
+      await video?.release();
+    }
+  }
+
+  /// Prefer playing in place. Scoped storage and edited or iCloud-backed
+  /// videos may instead need an exported, correctly named local file.
+  Future<(VideoPlayerController, PhoneVideo)> _openLocal(
+    String id, {
+    required bool copy,
+  }) async {
+    final name = widget.file.name;
+    final source = await widget.controller.phone.video(id, copy: copy);
+    final media = await source.named(name);
+    final player = VideoPlayerController.file(media.file);
+    try {
+      await player.initialize().timeout(const Duration(seconds: 45));
+      return (player, media);
+    } on Object {
+      await _release(player, media);
+      rethrow;
+    }
+  }
+
   Future<void> _play({bool preferStream = false}) async {
+    if (_loading || !widget.active) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     VideoPlayerController? player;
+    PhoneVideo? local;
+    final id = widget.file.onPhone?.id;
     try {
-      final playback = await widget.controller.preparePlayback(
-        widget.file,
-        preferStream: preferStream,
-      );
-      final copy = playback.offline;
-      final source = playback.source;
-      if (!mounted) return;
-      if (copy != null) {
-        player = VideoPlayerController.file(copy);
-      } else if (source != null) {
-        player = VideoPlayerController.networkUrl(
-          source.uri,
-          httpHeaders: source.headers,
-        );
+      if (id != null) {
+        try {
+          (player, local) = await _openLocal(
+            id,
+            copy: _player?.value.hasError == true,
+          );
+        } on Object {
+          if (!mounted) return;
+          (player, local) = await _openLocal(id, copy: true);
+        }
       } else {
-        throw const CloudException('Reconnect to stream this video.');
+        final playback = await widget.controller.preparePlayback(
+          widget.file,
+          preferStream: preferStream,
+        );
+        final copy = playback.offline;
+        final source = playback.source;
+        if (!mounted) return;
+        if (copy != null) {
+          player = VideoPlayerController.file(copy);
+        } else if (source != null) {
+          player = VideoPlayerController.networkUrl(
+            source.uri,
+            httpHeaders: source.headers,
+          );
+        } else {
+          throw const CloudException('Reconnect to stream this video.');
+        }
+        await player.initialize().timeout(const Duration(seconds: 45));
+        _offline = copy != null;
       }
-      await player.initialize().timeout(const Duration(seconds: 45));
       if (!mounted) {
-        await player.dispose();
+        await _release(player, local);
         return;
       }
       final resume = widget.controller.preferences.position(widget.file);
       if (resume > Duration.zero && resume < player.value.duration) {
         await player.seekTo(resume);
       }
-      if (!mounted) {
-        await player.dispose();
-        return;
-      }
-      await _player?.dispose();
-      _player = player;
-      _offline = copy != null;
       await player.setLooping(false);
       await player.setPlaybackSpeed(_speed);
-      if (widget.active) await player.play();
+      if (!mounted) {
+        await _release(player, local);
+        return;
+      }
+      final previous = _player;
+      final oldCopy = _phoneVideo;
+      _player = player;
+      _phoneVideo = local;
+      unawaited(_release(previous, oldCopy));
+      if (widget.active && _foreground) await player.play();
     } catch (e) {
-      await player?.dispose();
-      if (identical(_player, player)) _player = null;
+      if (identical(_player, player)) {
+        _player = null;
+        _phoneVideo = null;
+      }
+      await _release(player, local);
       if (mounted) {
-        _error = e is CloudException
+        _error = id != null
+            ? 'Could not play this video. Check photo access and whether the original is available.'
+            : e is CloudException
             ? e.message
             : 'This video could not be streamed. The format may be unsupported '
                   'on this device — save it offline or open it in another app.';
@@ -204,6 +262,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
           ? value.duration
           : target,
     );
+    if (!mounted || !widget.active) return;
     _skipHint?.cancel();
     setState(() => _skipDirection = direction);
     _skipHint = Timer(const Duration(milliseconds: 700), () {
@@ -230,8 +289,9 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
 
   Future<void> _seekEnded(VideoPlayerController player, double value) async {
     await player.seekTo(Duration(milliseconds: value.round()));
+    if (!mounted) return;
     setState(() => _dragging = null);
-    if (_resumeAfterDrag) await player.play();
+    if (_resumeAfterDrag && widget.active && _foreground) await player.play();
   }
 
   @override
@@ -241,6 +301,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: player,
       builder: (context, value, _) {
+        if (value.hasError) return _poster();
         final showControls =
             widget.controlsVisible || !value.isPlaying || _dragging != null;
         return LayoutBuilder(
@@ -282,8 +343,12 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
   Widget _centerButton(VideoPlayerController player, VideoPlayerValue value) {
     final ended = _ended(value);
     return IconButton.filled(
+      key: const ValueKey('video-toggle'),
       iconSize: 44,
-      style: IconButton.styleFrom(backgroundColor: Colors.black54),
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.black54,
+        foregroundColor: Colors.white,
+      ),
       tooltip: ended
           ? 'Replay video'
           : value.isPlaying
@@ -338,7 +403,11 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     return Positioned(
       left: 8,
       right: 8,
-      bottom: 96 + MediaQuery.paddingOf(context).bottom,
+      bottom:
+          (widget.controlsVisible
+              ? 82 + MediaQuery.textScalerOf(context).scale(12) * 1.6
+              : 12) +
+          MediaQuery.paddingOf(context).bottom,
       child: Material(
         color: Colors.black54,
         borderRadius: BorderRadius.circular(20),
@@ -365,6 +434,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                     thumbColor: Colors.white,
                   ),
                   child: Slider(
+                    key: const ValueKey('video-seek'),
                     value: position,
                     secondaryTrackValue: value.buffered.isEmpty
                         ? null
@@ -408,6 +478,7 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(
+                key: const ValueKey('video-volume'),
                 tooltip: value.volume == 0 ? 'Unmute' : 'Mute',
                 color: Colors.white,
                 onPressed: () => player.setVolume(value.volume == 0 ? 1 : 0),
@@ -417,7 +488,16 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                       : Icons.volume_up_rounded,
                 ),
               ),
-              if (_offline)
+              if (widget.file.onPhone != null)
+                const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(
+                    Icons.phone_android_outlined,
+                    size: 20,
+                    semanticLabel: 'Playing from this phone',
+                  ),
+                )
+              else if (_offline)
                 const Padding(
                   padding: EdgeInsets.all(8),
                   child: Tooltip(
@@ -461,11 +541,18 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
     alignment: Alignment.center,
     children: [
       Positioned.fill(
-        child: MediaTile(
-          file: widget.file,
-          controller: widget.controller,
-          previewSize: 1280,
-        ),
+        child: widget.file.onPhone != null
+            ? PhoneTile(
+                file: widget.file,
+                thumbnails: widget.controller.phone.thumbnails!,
+                size: 1280,
+                fit: BoxFit.contain,
+              )
+            : MediaTile(
+                file: widget.file,
+                controller: widget.controller,
+                previewSize: 1280,
+              ),
       ),
       Positioned.fill(child: Container(color: Colors.black38)),
       Padding(
@@ -490,13 +577,14 @@ class _VideoAssetState extends State<VideoAsset> with WidgetsBindingObserver {
                 style: const TextStyle(color: Colors.white),
               ),
               const SizedBox(height: 12),
-              FilledButton.tonalIcon(
-                onPressed: _saving || widget.controller.busy
-                    ? null
-                    : _saveOffline,
-                icon: const Icon(Icons.download_for_offline_outlined),
-                label: Text(_saving ? 'Saving…' : 'Save offline & play'),
-              ),
+              if (widget.file.onPhone == null)
+                FilledButton.tonalIcon(
+                  onPressed: _saving || widget.controller.busy
+                      ? null
+                      : _saveOffline,
+                  icon: const Icon(Icons.download_for_offline_outlined),
+                  label: Text(_saving ? 'Saving…' : 'Save offline & play'),
+                ),
             ],
           ],
         ),

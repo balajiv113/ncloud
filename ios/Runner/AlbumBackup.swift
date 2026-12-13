@@ -680,6 +680,7 @@ enum PhonePhotoList {
       let fallback = asset.mediaType == .video ? "video/mp4" : "image/jpeg"
       return [
         "id": asset.localIdentifier,
+        "favorite": asset.isFavorite,
         "name": resource?.originalFilename ?? "photo",
         // Photos does not say how big an original is without reading it.
         "size": Int64(-1),

@@ -447,7 +447,11 @@ class _AppShellState extends State<AppShell>
             : _album
             ? (_albumHome
                   ? (_view.albumsExpanded
-                        ? (_view.showPeople ? 'People' : 'Albums')
+                        ? (_view.showPeople
+                              ? 'People'
+                              : _view.showPhoneAlbums
+                              ? 'On this device'
+                              : 'Albums')
                         : 'Albums')
                   : c.directory.lastOrNull ?? 'Photos')
             : _drive
@@ -734,6 +738,7 @@ class _AppShellState extends State<AppShell>
                                   sort: c.preferences.albumSort,
                                   expanded: _view.albumsExpanded,
                                   showPeople: _view.showPeople,
+                                  showPhoneAlbums: _view.showPhoneAlbums,
                                   actions: _albumActions,
                                 )
                               else if (_drive)
@@ -863,6 +868,7 @@ class _AppShellState extends State<AppShell>
     },
     openPerson: _openPerson,
     expandAlbums: () => _expandSection(),
+    expandPhoneAlbums: () => _expandSection(phone: true),
     expandPeople: () => _expandSection(people: true),
     openMap: _openMap,
     openCollection: _navigate,
@@ -885,11 +891,12 @@ class _AppShellState extends State<AppShell>
     );
   }
 
-  void _expandSection({bool people = false}) {
+  void _expandSection({bool people = false, bool phone = false}) {
     setState(() {
       _reset();
       _view.albumsExpanded = true;
       _view.showPeople = people;
+      _view.showPhoneAlbums = phone;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }

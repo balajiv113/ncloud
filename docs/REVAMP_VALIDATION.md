@@ -17,9 +17,13 @@ are tested separately.
    Save and inspect the preview. Cancel before upload or choose **Start backup**.
    During comparison, check the verified count. During upload, expand **View
    activity**. Pause and resume. Inspect the destination using **Open in Drive**.
-3. Open a photo and swipe across phone and server items. Swipe up for details;
-   swipe down to close. Only eligible cloud items offer server actions.
-4. Open Albums. Expand the album list, return, create a Nextcloud album and
+3. Open a photo and swipe across phone and server items. Pinch immediately to
+   zoom and pan, then return to the fitted size to page again. Swipe up for
+   details or down to close. Phone items use device favorites, system sharing,
+   album backup and a separate phone trash confirmation. Cloud links and
+   Nextcloud deletion are available only for cloud items.
+4. Open Albums. Expand **Albums** and **On this device** separately. Each count
+   and grid should show only its own section. Return, create a Nextcloud album and
    add an existing image. Use the image menu to choose its cover on this device.
 5. Open Drive, choose **View options → Grid view**, navigate into a folder,
    and use **All files** to return. Save an original offline. Disconnect, visit
@@ -63,6 +67,13 @@ For the opt-in live journey, use a disposable Nextcloud 32 instance on
 `127.0.0.1:18081`, enable Photos, and supply `NCLOUD_JOURNEY_PASSWORD` for its
 `journey` user. Run `flutter test test/live_backup_journey_test.dart`. It creates
 a unique folder and album, so repeat runs do not overwrite one another.
+
+For system video playback, seed a test phone or simulator with a 24-second
+H.264 MP4 named `ncloud-playback-probe.mp4`. Give the fixture photo and video
+access. Build `integration_test/media_playback.dart` as the target and connect
+`test_driver/media_playback.dart` as the Flutter driver. It checks the native
+playback clock, pause, mute, seek and resume, then repeats with a temporary
+copy. It does not change favorites or remove any library assets.
 
 Real-device iCloud downloads, background scheduling and task termination,
 VoiceOver/TalkBack speech and long video playback require a device pass. The

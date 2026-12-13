@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>ncloud needs Full Access to read every original photo and video in albums you choose for cloud backup. Limited Access cannot back up a whole album. Your Photos library is never modified.</string>
+	<string>nCloud uses Photos to browse, share and back up your originals. Full Access is required to back up a whole album. Favorites and deletions change your library only when you choose them.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>processing</string>

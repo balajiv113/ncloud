@@ -124,6 +124,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// Timeline, an album's own in that album, and none anywhere else.
   PhoneView get phoneView => switch (target) {
     TimelineTarget() => phone.all,
+    FavoritesTarget() => phone.favorites,
     SmartAlbumTarget(:final path) => phone.album(path.isEmpty ? '' : path.last),
     PhoneAlbumTarget(:final name) => phone.album(name),
     _ => DeviceServices.noPhone.all,

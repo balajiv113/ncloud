@@ -33,6 +33,12 @@ abstract interface class PhoneSource {
   Stream<void> get changes;
 }
 
+abstract interface class PhoneMediaActions {
+  Future<bool> favorite(String id, bool value);
+  Future<bool> trash(String id);
+  Future<PhoneVideo> original(String id);
+}
+
 /// A video ready to play. It is a file on the phone to play where it is, or a
 /// temporary copy that [release] removes.
 class PhoneVideo {
@@ -40,6 +46,22 @@ class PhoneVideo {
 
   final File file;
   final bool temporary;
+
+  /// A staged original has a random name. AVPlayer needs a recognizable file
+  /// extension for local playback. Never rename the user's own file.
+  Future<PhoneVideo> named(String name) async {
+    if (!temporary) return this;
+    final suffix = RegExp(r'\.[A-Za-z0-9]{1,10}$').firstMatch(name)?.group(0);
+    if (suffix == null || file.path.endsWith(suffix)) return this;
+    try {
+      return PhoneVideo(
+        await file.rename('${file.path}$suffix'),
+        temporary: true,
+      );
+    } on FileSystemException {
+      return this;
+    }
+  }
 
   /// Done with the video: a copy is removed, the phone's own file is left alone.
   Future<void> release() async {
@@ -54,7 +76,7 @@ class PhoneVideo {
 
 /// Reads the phone's library through the native side, which answers the same
 /// way on Android and on iPhone.
-class NativePhoneSource implements PhoneSource {
+class NativePhoneSource implements PhoneSource, PhoneMediaActions {
   NativePhoneSource(this._access) {
     NativeFolderAccess.channel.setMethodCallHandler((call) async {
       if (call.method == 'mediaChanged') _changes.add(null);
@@ -83,10 +105,27 @@ class NativePhoneSource implements PhoneSource {
   @override
   Future<PhoneVideo> video(String id, {bool copy = false}) async {
     final where = copy ? null : await _access.mediaPlayable(id);
-    return where != null
-        ? PhoneVideo(where, temporary: false)
-        : PhoneVideo(await _access.mediaOriginal(id), temporary: true);
+    return where != null ? PhoneVideo(where, temporary: false) : original(id);
   }
+
+  @override
+  Future<PhoneVideo> original(String id) async =>
+      PhoneVideo(await _access.mediaOriginal(id), temporary: true);
+
+  @override
+  Future<bool> favorite(String id, bool value) async =>
+      await NativeFolderAccess.channel.invokeMethod<bool>('mediaFavorite', {
+        'id': id,
+        'favorite': value,
+      }) ==
+      true;
+
+  @override
+  Future<bool> trash(String id) async =>
+      (await NativeFolderAccess.channel.invokeListMethod<String>('mediaTrash', {
+        'ids': [id],
+      }))?.contains(id) ==
+      true;
 
   @override
   Future<List<PhonePhoto>> photos() async => [

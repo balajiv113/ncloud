@@ -55,6 +55,7 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
     private var picker: MethodChannel.Result? = null
     private var mediaRequest: MethodChannel.Result? = null
     private var trashRequest: MethodChannel.Result? = null
+    private var favoriteRequest: MethodChannel.Result? = null
     private var trashIds: List<String> = emptyList()
     private val locks = mutableMapOf<String, Pair<RandomAccessFile, FileLock>>()
     private val stageRoot get() = File(context.cacheDir, "ncloud-sync-staging").apply { mkdirs() }
@@ -108,6 +109,24 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
                     } else {
                         mediaRequest = result
                         activity!!.requestPermissions(mediaPermissions(), 9143)
+                    }
+                }
+                "mediaFavorite" -> {
+                    if (Build.VERSION.SDK_INT < 30) {
+                        result.error("unsupported", "Phone favorites require Android 11 or later.", null)
+                    } else if (favoriteRequest != null) {
+                        result.error("busy", "A favorite request is already open.", null)
+                    } else {
+                        try {
+                            val uri = mediaUri(call.argument<String>("id")!!)
+                            val request = MediaStore.createFavoriteRequest(context.contentResolver,
+                                listOf(uri), call.argument<Boolean>("favorite")!!)
+                            favoriteRequest = result
+                            activity!!.startIntentSenderForResult(request.intentSender, 9146, null, 0, 0, 0)
+                        } catch (error: Exception) {
+                            favoriteRequest = null
+                            result.error("media_favorite", "Could not change this favorite.", null)
+                        }
                     }
                 }
                 "mediaTrash" -> {
@@ -635,6 +654,12 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode == 9144) return onTrashResult(resultCode)
+        if (requestCode == 9146) {
+            val pending = favoriteRequest ?: return false
+            favoriteRequest = null
+            pending.success(resultCode == android.app.Activity.RESULT_OK)
+            return true
+        }
         if (requestCode != 9142) return false
         val pending = picker ?: return false
         picker = null
@@ -667,6 +692,8 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
         mediaRequest?.error("foreground_required", "The permission request closed with the activity.", null)
         mediaRequest = null
         trashRequest?.error("foreground_required", "The removal request closed with the activity.", null)
+        favoriteRequest?.error("foreground_required", "The favorite request closed with the activity.", null)
+        favoriteRequest = null
         trashRequest = null
         trashIds = emptyList()
     }

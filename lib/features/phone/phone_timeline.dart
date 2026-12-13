@@ -34,6 +34,10 @@ class PhoneTimeline {
 
   final PhoneLibrary? _library;
   final PhoneSource? _source;
+  PhoneMediaActions? get actions => switch (_source) {
+    final PhoneMediaActions value => value,
+    _ => null,
+  };
   final PhoneChoiceStore? _choices;
   StreamSubscription<void>? _watching;
   Timer? _debounce;
@@ -49,6 +53,7 @@ class PhoneTimeline {
       _source!.video(id, copy: copy);
 
   PhoneView _all = PhoneView.none();
+  PhoneView favorites = PhoneView.none();
   Map<String, PhoneView> _albums = const {};
   Map<String, String> _albumNames = const {};
 
@@ -131,6 +136,7 @@ class PhoneTimeline {
           old.onPhone!.album != next.album ||
           old.taken != next.taken ||
           old.name != next.name ||
+          old.favorite != next.favorite ||
           old.size != next.size ||
           old.isVideo != next.isVideo) {
         return false;
@@ -143,6 +149,7 @@ class PhoneTimeline {
     if (_unchanged(entries)) return false;
     final files = [for (final entry in entries) _file(entry)];
     _all = PhoneView(files);
+    favorites = PhoneView(files.where((file) => file.favorite).toList());
     final byAlbum = <String, List<CloudFile>>{};
     _albumNames = {};
     for (final file in files) {
@@ -171,6 +178,7 @@ class PhoneTimeline {
       isDirectory: false,
       contentType: photo.isVideo ? 'video/*' : 'image/*',
       size: photo.size,
+      favorite: photo.favorite,
       modified: photo.taken,
       taken: photo.taken,
       captureDay: day.millisecondsSinceEpoch ~/ 86400000,

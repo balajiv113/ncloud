@@ -17,6 +17,7 @@ class LibraryViewState {
   int density = 3;
   bool albumsExpanded = false;
   bool showPeople = false;
+  bool showPhoneAlbums = false;
   final Map<String, CloudFile> selected = {};
 
   final Map<Object, MemoSlot> _timelineMemos = {};
@@ -47,6 +48,7 @@ class LibraryViewState {
     searching = false;
     if (!keepAlbumSection) {
       showPeople = false;
+      showPhoneAlbums = false;
       albumsExpanded = false;
     }
     filter = MediaFilter.all;

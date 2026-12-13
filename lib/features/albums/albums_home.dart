@@ -18,6 +18,7 @@ class AlbumHomeActions {
     required this.openAlbum,
     required this.openPerson,
     required this.expandAlbums,
+    required this.expandPhoneAlbums,
     required this.expandPeople,
     required this.openMap,
     required this.openCollection,
@@ -27,6 +28,7 @@ class AlbumHomeActions {
   final void Function(AlbumEntry album) openAlbum;
   final void Function(RecognizedPerson person) openPerson;
   final VoidCallback expandAlbums;
+  final VoidCallback expandPhoneAlbums;
   final VoidCallback expandPeople;
   final VoidCallback openMap;
   final void Function(Destination destination) openCollection;
@@ -43,6 +45,7 @@ class AlbumHomeSlivers extends StatelessWidget {
     required this.sort,
     required this.expanded,
     required this.showPeople,
+    required this.showPhoneAlbums,
     required this.actions,
   });
 
@@ -51,6 +54,7 @@ class AlbumHomeSlivers extends StatelessWidget {
   final LibrarySort sort;
   final bool expanded;
   final bool showPeople;
+  final bool showPhoneAlbums;
   final AlbumHomeActions actions;
 
   @override
@@ -70,7 +74,7 @@ class AlbumHomeSlivers extends StatelessWidget {
         sort: sort,
         phoneAlbums: controller.phone.albums,
       ),
-    ).home(showPeople: showPeople),
+    ).home(showPeople: showPeople, showPhoneAlbums: showPhoneAlbums),
   );
 }
 
@@ -550,7 +554,7 @@ class _AlbumSections {
       ? 'No albums yet. Choose a photo source in View options.'
       : 'No albums found on this phone. Allow photo access to see them.';
 
-  List<Widget> home({required bool showPeople}) {
+  List<Widget> home({required bool showPeople, required bool showPhoneAlbums}) {
     if (expanded && showPeople) return _peopleSlivers(expanded: true);
     final errors = [?c.sharedAlbumError, ?c.nativeAlbumError];
     if (!expanded) {
@@ -573,7 +577,10 @@ class _AlbumSections {
         ),
         if (cloud.isNotEmpty) _albumPreview(cloud),
         if (local.isNotEmpty) ...[
-          _albumSectionHeading('On this device'),
+          _albumSectionHeading(
+            'On this device',
+            expand: actions.expandPhoneAlbums,
+          ),
           _albumPreview(local),
         ],
         if (albums.isEmpty)
@@ -588,6 +595,9 @@ class _AlbumSections {
           ..._peopleSlivers(),
       ];
     }
+    final section = albums
+        .where((a) => (a.kind == AlbumKind.phone) == showPhoneAlbums)
+        .toList();
     return [
       SliverToBoxAdapter(
         child: Padding(
@@ -595,11 +605,11 @@ class _AlbumSections {
           child: Row(
             children: [
               Text(
-                '${albums.length} albums',
+                '${section.length} ${section.length == 1 ? 'album' : 'albums'}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(width: 8),
-              if (c.discoveringAlbums)
+              if (!showPhoneAlbums && c.discoveringAlbums)
                 const SizedBox(
                   width: 14,
                   height: 14,
@@ -609,15 +619,18 @@ class _AlbumSections {
           ),
         ),
       ),
-      if (albums.isEmpty)
+      if (section.isEmpty)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(_emptyText),
+            child: Text(
+              showPhoneAlbums ? 'No matching device albums.' : _emptyText,
+            ),
           ),
         ),
-      for (final error in errors) _errorCard(error),
-      _albumCards(albums),
+      if (!showPhoneAlbums)
+        for (final error in errors) _errorCard(error),
+      _albumCards(section),
     ];
   }
 }
