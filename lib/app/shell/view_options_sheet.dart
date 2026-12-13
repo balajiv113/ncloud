@@ -17,6 +17,7 @@ Future<void> showViewOptions(
   required bool albumHome,
   required bool showPeople,
   required bool captureDates,
+  bool timeline = false,
   required List<String> photoRoot,
   required VoidCallback onChooseSource,
 }) async {
@@ -131,7 +132,7 @@ Future<void> showViewOptions(
                         ));
                       },
                     ),
-                if (albumHome)
+                if (albumHome || timeline)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.folder_open_outlined),

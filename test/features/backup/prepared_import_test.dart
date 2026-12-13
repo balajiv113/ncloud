@@ -434,6 +434,119 @@ void main() {
     },
   );
 
+  test(
+    'Snapchat bundled ZIP matches same-day ID-less records by ZIP clock across separate parts',
+    () async {
+      final archive = Archive();
+      for (final hour in [9, 6]) {
+        final name = 'memories/2020-04-05_${hour}_-main.jpg';
+        archive.addFile(
+          ArchiveFile(name, jpeg.length, jpeg)
+            ..lastModTime =
+                DateTime.utc(2020, 4, 5, hour, 7, 8).millisecondsSinceEpoch ~/
+                1000,
+        );
+      }
+      final media = File('${base.path}/media.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(archive));
+      final history = json({
+        'Saved Media': [
+          for (final hour in [6, 9])
+            {
+              'Date': '2020-04-05 0$hour:07:09 UTC',
+              'Media Type': 'Image',
+              'Location': 'Latitude, Longitude: $hour.5, 73.5',
+              'Download Link': 'N/A',
+            },
+        ],
+      });
+      final info = zip('history', {'json/memories_history.json': history});
+      final rule = await sync.prepareExport(
+        ExportKind.snapchat,
+        [media.path, info],
+        destination: const ['Backup'],
+      );
+      expect(
+        sync.results[rule.id]?['importSummary'],
+        contains('2 dates restored'),
+      );
+      await sync.run(rule);
+      expect(server.uploads, 2);
+      for (final upload in server.uploadLog) {
+        final hour = upload.path.last.contains('_6_') ? 6 : 9;
+        expect(upload.modified!.toUtc(), DateTime.utc(2020, 4, 5, hour, 7, 9));
+        final tags = image.decodeJpgExif(
+          Uint8List.fromList(server.files[upload.path.join('/')]!.bytes),
+        )!;
+        expect(tags.gpsIfd[2]!.toDouble(), hour);
+        expect(tags.exifIfd[0x9003].toString(), '2020:04:05 0$hour:07:09');
+      }
+    },
+  );
+
+  test(
+    'Snapchat reports absent history and never guesses between equally close records',
+    () async {
+      final input = zip('no-history', {
+        'memories/2020-04-05_abc-main.jpg': jpeg,
+      });
+      final rule = await sync.prepareExport(
+        ExportKind.snapchat,
+        [input],
+        destination: const ['Backup'],
+      );
+      expect(
+        sync.results[rule.id]?['importSummary'],
+        contains('No Snapchat history records'),
+      );
+      final index = ExportIndex(ExportKind.snapchat);
+      index.add(
+        'memories_history.json',
+        json({
+          'Saved Media': [
+            for (final second in ['07', '09'])
+              {'Date': '2020-04-05 06:07:$second UTC', 'Media Type': 'Image'},
+          ],
+        }),
+      );
+      expect(
+        index.lookup(
+          '2020-04-05_abc-main.jpg',
+          zipSeconds: taken.millisecondsSinceEpoch ~/ 1000,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'Snapchat records sharing a second keep their date but not conflicting locations',
+    () {
+      final index = ExportIndex(ExportKind.snapchat);
+      index.add(
+        'json/memories_history.json',
+        json({
+          'Saved Media': [
+            for (final lat in [12, 13])
+              {
+                'Date': '2020-04-05 06:07:08 UTC',
+                'Media Type': 'Image',
+                'Location': 'Latitude, Longitude: $lat, 72',
+                'Download Link': '',
+                'Media Download Url': '',
+              },
+          ],
+        }),
+      );
+      final data = index.lookup(
+        '2020-04-05_abc-main.jpg',
+        zipSeconds: taken.millisecondsSinceEpoch ~/ 1000,
+      );
+      expect(data?.taken, taken);
+      expect(data?.point, isNull);
+    },
+  );
+
   test('PNG gets an EXIF chunk with intact image data', () {
     final file = File('${base.path}/image.png')
       ..writeAsBytesSync(image.encodePng(image.Image(width: 13, height: 7)));

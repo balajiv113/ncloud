@@ -94,7 +94,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   subtitle: Text(
                     source == ExportKind.googlePhotos
                         ? 'Choose your Google Takeout ZIP files together, including the JSON sidecars.'
-                        : 'Choose a Memories ZIP with media and memories_history.json. Link-only exports need the media downloaded first.',
+                        : 'Select all original Memories ZIPs together, including the part with json/memories_history.json. You can also select the JSON alongside the ZIPs. Download links alone are not enough.',
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.pop(context, source),

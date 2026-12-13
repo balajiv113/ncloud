@@ -658,6 +658,16 @@ class BackupController extends ChangeNotifier {
       );
       final summary = [
         '${report.files} media files prepared locally',
+        if (kind == ExportKind.snapchat) ...[
+          if (report.memories == 0)
+            'No Snapchat history records found. Select the ZIP containing json/memories_history.json or the JSON file together with all media ZIPs.'
+          else if (report.datedMemories == 0)
+            'Found ${report.memories} Snapchat records but none had readable capture dates.'
+          else if (report.dates == 0)
+            'Found ${report.datedMemories} dated Snapchat records, but none matched these files. Select the original ZIP parts from the same export.'
+          else
+            '${report.datedMemories} dated Snapchat history records found',
+        ],
         '${report.dates} dates restored · ${report.locations} locations restored',
         '${report.datedToday} dated today before upload (including any export dates)',
         if (report.files > report.dates)

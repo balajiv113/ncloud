@@ -37,6 +37,7 @@ List<CloudFile> reconcileAlbumMembers(
             ? member.reference
             : existing.albumReference,
         favorite: member.favorite ?? existing?.favorite ?? false,
+        permissions: existing?.permissions,
         taken: existing?.taken,
         captureDay: existing?.captureDay,
       ),

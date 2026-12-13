@@ -123,6 +123,8 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// The phone's photos that belong in the view on screen: all of them in the
   /// Timeline, an album's own in that album, and none anywhere else.
   PhoneView get phoneView => switch (target) {
+    TimelineTarget() when account?.photoRoot?.isNotEmpty == true =>
+      DeviceServices.noPhone.all,
     TimelineTarget() => phone.all,
     FavoritesTarget() => phone.favorites,
     SmartAlbumTarget(:final path) => phone.album(path.isEmpty ? '' : path.last),
@@ -219,6 +221,14 @@ class AppController extends ChangeNotifier implements StatusSink {
   List<SmartAlbum> get smartAlbums => _albums.smart;
   int get completed => _ops.completed;
   int get total => _ops.total;
+  bool get deleting => _ops.deleting;
+  bool get stoppingDeletes => _ops.stopDeleting;
+  bool get refreshingDeletes => _ops.refreshingDeletes;
+  void stopDeletes() {
+    if (!deleting || refreshingDeletes) return;
+    _ops.stopDeleting = true;
+    notifyListeners();
+  }
 
   /// What the library is showing. The fields below read it.
   BrowseTarget get target => _browser.target;
@@ -377,10 +387,16 @@ class AppController extends ChangeNotifier implements StatusSink {
     _browsingActive = active;
     if (active) _session.wake();
     if (!active) {
+      _browser.suspendAlbum();
       _prefetch.pause();
       _thumbnails.pause();
     } else {
-      if (returning && offline && connected && !busy && !loading) {
+      if (returning &&
+          !_browser.resumeAlbum() &&
+          offline &&
+          connected &&
+          !busy &&
+          !loading) {
         unawaited(load());
       }
       _prefetch.schedule();
@@ -671,6 +687,8 @@ class AppController extends ChangeNotifier implements StatusSink {
   }
 
   Future<void> loadNextPage() => _browser.loadNextPage();
+  Future<List<CloudFile>?> filesForSelection(bool Function() cancelled) =>
+      _browser.filesForSelection(cancelled);
   Future<bool> checkForChanges({
     Set<String>? changedFileIds,
     bool force = false,
@@ -757,6 +775,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       open(SharedFolderTarget(path));
 
   Future<void> setPhotoRoot(List<String> path) async {
+    final timeline = target is TimelineTarget;
     if (account case final session?) {
       final updated = session.withPhotoRoot(path);
       try {
@@ -766,9 +785,15 @@ class AppController extends ChangeNotifier implements StatusSink {
         notifyListeners();
         return;
       }
+      if (_disposed || !identical(account, session)) return;
       account = updated;
+      _serverSearchRun++;
+      serverSearchResults = const [];
+      serverSearching = false;
+      _albums.reset();
+      await _browser.invalidate();
     }
-    await select(Destination.albums);
+    await select(timeline ? Destination.timeline : Destination.albums);
   }
 
   Future<void> loadPeople({bool refresh = false}) =>
@@ -849,10 +874,11 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> _refreshAfterChange({
     required bool coversChanged,
     required bool Function() current,
+    bool localOnly = false,
   }) async {
     if (coversChanged) _covers.clear();
     await _browser.invalidate();
-    if (!current()) return;
+    if (!current() || localOnly) return;
     await load();
   }
 

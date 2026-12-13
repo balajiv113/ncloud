@@ -5,6 +5,9 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:image/image.dart' as image;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/app/app_controller.dart';
+import 'package:ncloud/app/browse_target.dart';
+import 'app_test.dart' show MemoryStore;
 import 'package:ncloud/core/cloud/cloud_backend.dart' show CloudException;
 import 'package:ncloud/core/storage/file_store.dart';
 import 'package:ncloud/features/files/library_mutations.dart';
@@ -23,6 +26,44 @@ import 'support/backup_fakes.dart';
 // new folder and only deletes test files created in that run.
 void main() {
   final password = Platform.environment['NCLOUD_JOURNEY_PASSWORD'];
+  test(
+    'real Nextcloud: delete 63 individual files and refresh Drive',
+    () async {
+      final client = NextcloudClient();
+      final account = await client.authenticate(
+        Uri.parse('http://127.0.0.1:18081'),
+        'journey',
+        password!,
+      );
+      final folder = ['Delete-${DateTime.now().microsecondsSinceEpoch}'];
+      final app = AppController(store: MemoryStore(), client: client)
+        ..account = account
+        ..target = DriveTarget(folder);
+      addTearDown(app.dispose);
+      await client.ensureFolder(account, folder);
+      final jpg = image.encodeJpg(image.Image(width: 16, height: 16));
+      for (var i = 0; i < 63; i++) {
+        await client.uploadNew(
+          account,
+          [...folder, 'Photo ($i).jpg'],
+          Stream.value(jpg),
+          jpg.length,
+        );
+      }
+      await app.goTo(folder);
+      expect(app.items, hasLength(63));
+      final watch = Stopwatch()..start();
+      final result = await app.organize(app.items, 'delete');
+      printOnFailure('${app.completed} deleted in ${watch.elapsed}');
+      expect(result, isTrue, reason: app.error);
+      expect(app.completed, 63);
+      expect(app.busy, isFalse);
+      expect(app.items, isEmpty);
+      expect((await client.listFolder(account, folder)).children, isEmpty);
+    },
+    skip: password == null,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
   test(
     'real Nextcloud: reinstall, interrupted verification, chunked upload and repeat',
     () async {

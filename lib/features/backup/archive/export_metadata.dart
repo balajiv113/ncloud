@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart' show sha256;
 
 enum ExportKind {
   googlePhotos('Google Photos'),
@@ -103,18 +104,39 @@ class ExportIndex {
   final _extensionless = <String, ExportMetadata?>{};
   int malformed = 0;
   int memories = 0;
+  int datedMemories = 0;
+  final _historyFiles = <String>{};
 
   void _alias(String key, ExportMetadata data) {
     if (key.isEmpty) return;
-    _aliases.update(
-      key,
-      (existing) => identical(existing, data) ? existing : null,
-      ifAbsent: () => data,
-    );
+    _aliases.update(key, (existing) {
+      if (identical(existing, data)) return existing;
+      // Multiple snaps can have exactly the same timestamp. Their date
+      // is still certain, but only retain fields shared by every record.
+      if (kind != ExportKind.snapchat ||
+          existing == null ||
+          data.taken == null ||
+          existing.taken != data.taken) {
+        return null;
+      }
+      return ExportMetadata(
+        taken: data.taken,
+        point: existing.point == data.point ? data.point : null,
+        description: existing.description == data.description
+            ? data.description
+            : null,
+      );
+    }, ifAbsent: () => data);
   }
 
   void add(String path, List<int> bytes) {
     try {
+      // The same JSON may be present in multiple ZIPs or selected alongside
+      // the ZIP that contains it. Do not turn those rows into ambiguous IDs.
+      if (kind == ExportKind.snapchat &&
+          !_historyFiles.add(sha256.convert(bytes).toString())) {
+        return;
+      }
       final json = jsonDecode(utf8.decode(bytes));
       if (kind == ExportKind.googlePhotos) {
         if (json is! Map ||
@@ -195,7 +217,15 @@ class ExportIndex {
         }
         final date = data.taken;
         if (date != null) {
-          final type = '${row['Media Type']}'.toLowerCase();
+          datedMemories++;
+          final type = switch ('${row['Media Type'] ?? row['media_type']}'
+              .trim()
+              .toLowerCase()) {
+            'image' || 'photo' => 'image',
+            'video' => 'video',
+            _ => 'unknown',
+          };
+          _alias('snap:$type:${date.millisecondsSinceEpoch ~/ 1000}', data);
           _alias('${date.toIso8601String().substring(0, 10)}:$type', data);
         }
       }
@@ -234,12 +264,12 @@ class ExportIndex {
     r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
     caseSensitive: false,
   );
-  ExportMetadata? lookup(String path) {
+  ExportMetadata? lookup(String path, {int? zipSeconds, int? dosTime}) {
     if (kind == ExportKind.googlePhotos) return _exact[path] ?? _aliases[path];
     final filename = path.split('/').last.toLowerCase();
     final stem = filename
         .replaceFirst(RegExp(r'\.[^.]+$'), '')
-        .replaceFirst(RegExp(r'[-_](main|overlay)$'), '');
+        .replaceFirst(RegExp(r'[-_]+(main|overlay)$'), '');
     final bare = stem.replaceFirst(RegExp(r'^\d{4}-\d{2}-\d{2}[-_]'), '');
     for (final id in [
       filename,
@@ -249,12 +279,51 @@ class ExportIndex {
     ]) {
       if (_aliases.containsKey(id)) return _aliases[id];
     }
-    // Some older exports supply only the date in the name. Accept that
-    // fallback only if there is exactly one row of this type on that day.
     final day = RegExp(r'^\d{4}-\d\d-\d\d').firstMatch(filename)?[0];
-    final type = RegExp(r'\.(mov|mp4|m4v|webm|3gp)$').hasMatch(filename)
+    final type = RegExp(r'\.(mov|mp4|m4v|webm|3gp|avi|mkv)$').hasMatch(filename)
         ? 'video'
         : 'image';
+    // Bundled Snapchat exports may omit every identifier from Saved Media.
+    // DOS stores wall time in two-second increments. Some exporters write
+    // UTC into that field; others provide an absolute Unix timestamp.
+    final clocks = <int>{?zipSeconds};
+    if (dosTime != null && dosTime > 0) {
+      clocks.add(
+        DateTime.utc(
+              1980 + (dosTime >> 25),
+              (dosTime >> 21) & 15,
+              (dosTime >> 16) & 31,
+              (dosTime >> 11) & 31,
+              (dosTime >> 5) & 63,
+              (dosTime & 31) * 2,
+            ).millisecondsSinceEpoch ~/
+            1000,
+      );
+    }
+    for (final kind in [type, 'unknown']) {
+      for (var distance = 0; distance <= 2; distance++) {
+        ExportMetadata? match;
+        for (final clock in clocks) {
+          for (final second in [
+            clock - distance,
+            if (distance != 0) clock + distance,
+          ]) {
+            final key = 'snap:$kind:$second';
+            if (!_aliases.containsKey(key)) continue;
+            final candidate = _aliases[key];
+            if (candidate == null) return null;
+            if (day != null &&
+                !candidate.taken!.toIso8601String().startsWith(day)) {
+              continue;
+            }
+            if (match != null && match != candidate) return null;
+            match = candidate;
+          }
+        }
+        if (match != null) return match;
+      }
+    }
+    // Never pair a busy day by file order: that can swap GPS coordinates.
     return day == null ? null : _aliases['$day:$type'];
   }
 }

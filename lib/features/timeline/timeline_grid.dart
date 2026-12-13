@@ -117,7 +117,10 @@ class TimelineSlivers extends StatelessWidget {
               }
             }
             if (photoIndex < 0) {
-              final all = section.files.every((f) => selected.contains(f.key));
+              final eligible = section.files.where((f) => !f.readOnly);
+              final all =
+                  eligible.isNotEmpty &&
+                  eligible.every((f) => selected.contains(f.key));
               return Padding(
                 padding: const EdgeInsets.only(left: 16, right: 4),
                 child: Row(
@@ -136,7 +139,7 @@ class TimelineSlivers extends StatelessWidget {
                     IconButton(
                       tooltip: 'Select ${section.label}',
                       iconSize: 18,
-                      onPressed: section.files.every((f) => f.readOnly)
+                      onPressed: eligible.isEmpty || controller.busy
                           ? null
                           : () => onToggleSection(section.files, all),
                       icon: Icon(

@@ -67,6 +67,7 @@ class _AppShellState extends State<AppShell>
   int _pinchBase = 3;
   double _pinchStart = 0;
   int _prefetchBudget = 2;
+  bool _selectedAllPages = false;
   AppController get c => widget.controller;
   bool get _album => c.destination == Destination.albums;
   bool get _drive => c.destination == Destination.drive;
@@ -294,6 +295,7 @@ class _AppShellState extends State<AppShell>
   }
 
   void _reset({bool keepAlbumSection = false}) {
+    _selectedAllPages = false;
     _search.clear();
     _view.reset(keepAlbumSection: keepAlbumSection);
     _prefetchBudget = 2;
@@ -351,16 +353,20 @@ class _AppShellState extends State<AppShell>
   );
 
   List<CloudFile> _withServerResults(List<CloudFile> items) {
+    if (_album || c.destination == Destination.sharedFolder) return items;
+    final root = c.target is TimelineTarget ? c.account?.photoRoot : null;
     final keys = {for (final f in items) f.key};
     return [
       ...items,
       for (final f in c.serverSearchResults)
-        if (keys.add(f.key)) f,
+        if ((root == null || pathStartsWith(f.path, root)) && keys.add(f.key))
+          f,
     ];
   }
 
   void _toggle(CloudFile file) {
     if (c.busy || file.readOnly) return;
+    _selectedAllPages = false;
     HapticFeedback.selectionClick();
     setState(() => _view.toggle(file));
   }
@@ -433,16 +439,16 @@ class _AppShellState extends State<AppShell>
     // Search can also show results outside the open folder. Never include
     // those in a folder-wide action, even when the names match.
     final folder = c.directory;
-    final selectable = _drive
-        ? files.where(
-            (f) =>
-                !f.readOnly &&
-                f.path.length == folder.length + 1 &&
-                pathStartsWith(f.path, folder),
-          )
-        : const <CloudFile>[];
+    final selectable = files.where(
+      (f) =>
+          !f.readOnly &&
+          (!_drive ||
+              (f.path.length == folder.length + 1 &&
+                  pathStartsWith(f.path, folder))),
+    );
     final allSelected =
         _view.selecting &&
+        (!c.hasMore || _selectedAllPages) &&
         selectable.every((f) => _view.selected.containsKey(f.key));
     final theme = Theme.of(context);
     final detail =
@@ -508,6 +514,7 @@ class _AppShellState extends State<AppShell>
                   children: [
                     RefreshIndicator(
                       onRefresh: () async {
+                        if (c.busy) return;
                         setState(() {
                           _view.selected.clear();
                           _prefetchBudget = 2;
@@ -566,14 +573,12 @@ class _AppShellState extends State<AppShell>
                             slivers: [
                               LibraryAppBar(
                                 allSelected: allSelected,
-                                onSelectAll: selectable.isEmpty
+                                onSelectAll:
+                                    _albumHome ||
+                                        c.loading ||
+                                        (selectable.isEmpty && !c.hasMore)
                                     ? null
-                                    : () => setState(
-                                        () => _view.toggleAll(
-                                          selectable,
-                                          allSelected,
-                                        ),
-                                      ),
+                                    : () => _selectAll(selectable, allSelected),
                                 backup:
                                     c.destination == Destination.timeline &&
                                         (Platform.isAndroid || Platform.isIOS)
@@ -817,7 +822,40 @@ class _AppShellState extends State<AppShell>
                 child: const Icon(Icons.add),
               )
             : null,
-        bottomNavigationBar: _view.selecting
+        bottomNavigationBar: c.deleting
+            ? SafeArea(
+                top: false,
+                child: Material(
+                  color: theme.colorScheme.surfaceContainer,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LinearProgressIndicator(
+                        value: c.refreshingDeletes || c.completed == 0
+                            ? null
+                            : c.completed / c.total,
+                      ),
+                      ListTile(
+                        title: Text('${c.completed} of ${c.total} deleted'),
+                        subtitle: Text(
+                          c.refreshingDeletes
+                              ? 'Refreshing files…'
+                              : c.stoppingDeletes
+                              ? 'Finishing requests already sent…'
+                              : 'Deleting from server…',
+                        ),
+                        trailing: TextButton(
+                          onPressed: c.stoppingDeletes || c.refreshingDeletes
+                              ? null
+                              : c.stopDeletes,
+                          child: const Text('Stop'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : _view.selecting
             ? SelectionBar(
                 allowAlbum:
                     c.canEditAlbums &&
@@ -843,12 +881,13 @@ class _AppShellState extends State<AppShell>
   }
 
   Future<void> _chooseSource() async {
+    final account = c.account;
     final path = await chooseFolder(
       context,
       loadFolders: c.folderContents,
       sources: const [],
     );
-    if (path != null && mounted) {
+    if (path != null && mounted && identical(account, c.account)) {
       setState(_reset);
       await c.setPhotoRoot(path);
     }
@@ -872,7 +911,11 @@ class _AppShellState extends State<AppShell>
     toggleSection: _toggleSection,
     wantDays: _wantDays,
     reset: _resetView,
-    selectSubfolder: (path) => setState(() => _view.subfolder = path),
+    selectSubfolder: (path) => setState(() {
+      _view.selected.clear();
+      _selectedAllPages = false;
+      _view.subfolder = path;
+    }),
   );
 
   late final _albumActions = AlbumHomeActions(
@@ -926,8 +969,77 @@ class _AppShellState extends State<AppShell>
 
   /// Selects every selectable file of a section, or clears them when all are
   /// already selected.
-  void _toggleSection(List<CloudFile> files, bool all) =>
-      setState(() => _view.toggleAll(files, all));
+  void _toggleSection(List<CloudFile> files, bool all) => setState(() {
+    _selectedAllPages = false;
+    _view.toggleAll(files, all);
+  });
+
+  Future<void> _selectAll(Iterable<CloudFile> visible, bool all) async {
+    if (all) {
+      setState(() {
+        _selectedAllPages = false;
+        _view.selected.clear();
+      });
+      return;
+    }
+    if (_drive || !c.hasMore) {
+      setState(() => _view.toggleAll(visible, false));
+      return;
+    }
+    final target = c.target;
+    final account = c.account;
+    var cancelled = false;
+    final request = c.filesForSelection(() => cancelled || !mounted);
+    final files = await showDialog<List<CloudFile>>(
+      context: context,
+      builder: (dialog) {
+        return FutureBuilder(
+          future: request,
+          builder: (_, snapshot) {
+            if (snapshot.connectionState == ConnectionState.done &&
+                !snapshot.hasError) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (dialog.mounted &&
+                    ModalRoute.of(dialog)?.isCurrent == true) {
+                  Navigator.pop(dialog, snapshot.data);
+                }
+              });
+            }
+            return AlertDialog(
+              title: const Text('Select all'),
+              content: snapshot.hasError
+                  ? const Text(
+                      'Could not load every page. Refresh and try again.',
+                    )
+                  : const LinearProgressIndicator(),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: Text(snapshot.hasError ? 'Close' : 'Cancel'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    cancelled = true;
+    if (!mounted ||
+        files == null ||
+        !identical(target, c.target) ||
+        !identical(account, c.account)) {
+      return;
+    }
+    final matches = _view.visibleFiles(
+      files,
+      drive: false,
+      collection: _collection,
+    );
+    setState(() {
+      _view.toggleAll(matches, false);
+      _selectedAllPages = true;
+    });
+  }
 
   Future<void> _viewOptions() => showViewOptions(
     context,
@@ -961,7 +1073,10 @@ class _AppShellState extends State<AppShell>
     albumHome: _albumHome,
     showPeople: _view.showPeople,
     captureDates: c.timelineIndexAvailable == true,
-    photoRoot: c.photoRoot,
+    timeline: c.target is TimelineTarget,
+    photoRoot: c.target is TimelineTarget
+        ? c.account?.photoRoot ?? const []
+        : c.photoRoot,
     onChooseSource: _chooseSource,
   );
 

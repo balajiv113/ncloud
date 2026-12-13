@@ -10,6 +10,7 @@ class ViewQuery {
     this.target, {
     required this.pathlessTimeline,
     required this.photoRoot,
+    this.timelineRoot = const [],
   });
 
   final BrowseTarget target;
@@ -20,8 +21,12 @@ class ViewQuery {
   /// The folder the account keeps its photos in.
   final List<String> photoRoot;
 
+  /// Unlike the automatic Smart Album root, only an explicit source narrows
+  /// the main timeline.
+  final List<String> timelineRoot;
+
   Destination get destination => target.destination;
-  List<String> get path => target.path;
+  List<String> get path => isMainTimeline ? timelineRoot : target.path;
 
   /// The main Timeline, people and the map resolve paths on demand; albums
   /// need them for their sub-folder chips.

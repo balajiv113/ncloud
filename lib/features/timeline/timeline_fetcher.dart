@@ -85,6 +85,7 @@ class TimelineFetcher {
     final since = staleBefore();
     if (cache == null ||
         !query.isMainTimeline ||
+        query.path.isNotEmpty ||
         !listing.allowCachedDays ||
         listing.updated.isBefore(since) ||
         ids.any(listing.staleDays.contains)) {

@@ -50,11 +50,15 @@ class LibraryOperations {
   final Future<void> Function({
     required bool coversChanged,
     required bool Function() current,
+    bool localOnly,
   })
   refresh;
   final void Function() onChanged;
 
   bool busy = false;
+  bool deleting = false;
+  bool stopDeleting = false;
+  bool refreshingDeletes = false;
 
   /// Progress of the running operation, in files.
   int completed = 0;
@@ -153,6 +157,8 @@ class LibraryOperations {
     status.notice = null;
     completed = 0;
     total = files.length;
+    deleting = operation == 'delete' && total > 1;
+    stopDeleting = false;
     onChanged();
     final progress = Stopwatch()..start();
     Object? failure;
@@ -174,6 +180,7 @@ class LibraryOperations {
         operation,
         account: session,
         onDeleted: onDeleted,
+        stopDeleting: deleting ? () => stopDeleting : null,
         destination: destination,
         newName: newName,
         favorite: favorite,
@@ -183,17 +190,43 @@ class LibraryOperations {
     }
     try {
       if (!current()) return false;
-      await refresh(coversChanged: true, current: current);
+      if (deleting) {
+        refreshingDeletes = true;
+        onChanged();
+      }
+      try {
+        // Don't stack another network timeout on a failed batch. Drop the
+        // confirmed deletions from the view and mark the folder stale.
+        await refresh(
+          coversChanged: true,
+          current: current,
+          localOnly:
+              deleting &&
+              failure is CloudException &&
+              (failure.retryable || failure.statusCode == 401),
+        );
+      } on Exception catch (error) {
+        if (!current()) return false;
+        status.error =
+            '$completed of $total completed. ${failure == null ? '' : errorMessage(failure)} Could not refresh: ${errorMessage(error)}';
+        return false;
+      }
       if (!current()) return false;
       if (failure != null) {
         status.error =
             '$completed of $total completed. ${errorMessage(failure)}';
+      } else if (stopDeleting && completed < total) {
+        status.notice = 'Stopped. $completed of $total deleted.';
+        return false;
       } else {
         status.notice =
             '$completed ${completed == 1 ? 'item' : 'items'} updated';
       }
       return failure == null;
     } finally {
+      deleting = false;
+      stopDeleting = false;
+      refreshingDeletes = false;
       busy = false;
       onChanged();
     }

@@ -83,6 +83,39 @@ MockClient indexedTransport(List<http.Request> calls) =>
 
 void main() {
   test(
+    'scoped Timeline uses the chosen folder for the index and all remaining days',
+    () async {
+      final calls = <http.Request>[];
+      final c = AppController(
+        store: MemoryStore(),
+        client: NextcloudClient(transport: indexedTransport(calls)),
+        pathlessTimeline: true,
+      )..account = account;
+      addTearDown(c.dispose);
+      await c.setPhotoRoot(['Photos', 'Trips']);
+      expect(c.destination, Destination.timeline);
+      expect(c.error, isNull);
+      expect(c.hasMore, isTrue);
+      final all = await c.filesForSelection(() => false);
+      expect(all, hasLength(1800));
+      expect(
+        calls
+            .where((r) => r.url.path.contains('/days'))
+            .map((r) => r.url.queryParameters['folder']),
+        everyElement('/Photos/Trips'),
+      );
+      calls.clear();
+      await c.setPhotoRoot(['Photos', 'Family']);
+      expect(
+        calls
+            .where((r) => r.url.path.contains('/days'))
+            .map((r) => r.url.queryParameters['folder']),
+        contains('/Photos/Family'),
+      );
+    },
+  );
+
+  test(
     'wide Memories tree resolves direct covers in batches and keeps grouping folders out',
     () async {
       final slow = Completer<void>();

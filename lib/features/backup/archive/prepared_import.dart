@@ -20,6 +20,8 @@ typedef ImportReport = ({
   int malformed,
   int reviewDates,
   int datedToday,
+  int memories,
+  int datedMemories,
 });
 
 /// The only files exposed to SyncEngine are the prepared originals and, for
@@ -164,10 +166,37 @@ class PreparedImport implements FolderAccess {
       final folder = Directory('$destination/files')..createSync();
       final watch = Stopwatch()..start();
       progress.send((0, media.length));
+      final mainSuffix = RegExp(r'[-_]+main\.[^.]+$', caseSensitive: false);
+      final overlaySuffix = RegExp(
+        r'[-_]+overlay\.[^.]+$',
+        caseSensitive: false,
+      );
+      final mainDates = <String, ExportMetadata?>{};
+      ExportMetadata? metadata(ArchiveFile entry, String path) => index.lookup(
+        path,
+        zipSeconds: entry.lastModTime,
+        dosTime: entry.lastModDosTime,
+      );
+      void rememberMain(ArchiveFile entry, String path) {
+        if (mainSuffix.hasMatch(path)) {
+          mainDates[path.replaceFirst(mainSuffix, '')] = metadata(entry, path);
+        }
+      }
+
+      if (kind == ExportKind.snapchat) {
+        for (final item in media) {
+          rememberMain(item.entry, item.path);
+        }
+      }
       void prepare(ArchiveFile entry, String path) {
         final parts = _parts(path);
         // Match sidecars using the full export path before flattening.
-        var data = index.lookup(path);
+        // An overlay PNG may belong to a video. Use its paired main file's
+        // history record even when the overlay comes first in the ZIP.
+        final base = path.replaceFirst(overlaySuffix, '');
+        var data = base != path && mainDates.containsKey(base)
+            ? mainDates[base]
+            : metadata(entry, path);
         final name = parts.last;
         final dot = name.lastIndexOf('.');
         final collisions = <File>[];
@@ -263,6 +292,7 @@ class PreparedImport implements FolderAccess {
               verify: true,
               callback: contents.add,
             );
+            final parts = <({ArchiveFile entry, String path})>[];
             for (final part in contents) {
               if (!part.isFile ||
                   part.isSymbolicLink ||
@@ -272,8 +302,13 @@ class PreparedImport implements FolderAccess {
               }
               final name = _parts(part.name).last;
               if (!name.startsWith('.')) {
-                prepare(part, '${path.substring(0, path.length - 4)}-$name');
+                final full = '${path.substring(0, path.length - 4)}-$name';
+                rememberMain(part, full);
+                parts.add((entry: part, path: full));
               }
+            }
+            for (final part in parts) {
+              prepare(part.entry, part.path);
             }
           } finally {
             input.closeSync();
@@ -300,6 +335,8 @@ class PreparedImport implements FolderAccess {
         files: files,
         reviewDates: reviewDates.length,
         datedToday: datedToday,
+        memories: index.memories,
+        datedMemories: index.datedMemories,
         dates: dates,
         locations: locations,
         companions: companions,

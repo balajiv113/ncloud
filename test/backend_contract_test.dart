@@ -248,6 +248,38 @@ class _DelayedMoveBackend extends _PortableBackend {
   }
 }
 
+class _BatchDeleteBackend extends _PortableBackend {
+  int? failSecond;
+  int inFlight = 0, peak = 0;
+  final calls = <String, int>{};
+  final gate = Completer<void>();
+  final started = Completer<void>();
+  @override
+  Future<void> delete(Account account, CloudFile file) async {
+    expect(file.pending, isFalse);
+    expect(file.etag, 'original');
+    final attempt = calls.update(file.name, (n) => n + 1, ifAbsent: () => 1);
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    if (inFlight == 3 && !started.isCompleted) started.complete();
+    try {
+      await gate.future;
+      if (file.name == '1.jpg' && failSecond != null) {
+        throw CloudException(
+          'Server failure',
+          statusCode: failSecond,
+          retryable: true,
+        );
+      }
+      if (file.name == '7.jpg' && attempt == 1) {
+        throw const CloudException('Locked', statusCode: 423);
+      }
+    } finally {
+      inFlight--;
+    }
+  }
+}
+
 class _DelayedPlaybackBackend extends _PortableBackend {
   final started = Completer<void>();
   final result = Completer<PlaybackSource>();
@@ -261,6 +293,88 @@ class _DelayedPlaybackBackend extends _PortableBackend {
 
 void main() {
   const account = _PortableAccount('portable|account');
+
+  for (final stop in [false, true]) {
+    test(
+      '63 selected timeline files resolve together, bounded deletes, stop=$stop',
+      () async {
+        final backend = _BatchDeleteBackend();
+        final controller =
+            AppController(store: _SessionStore(), client: backend)
+              ..account = account
+              ..target = DriveTarget([]);
+        addTearDown(controller.dispose);
+        final files = [
+          for (var i = 0; i < 63; i++)
+            CloudFile(
+              path: [CloudFile.pendingRoot, '$i'],
+              name: '$i.jpg',
+              id: '$i',
+              isDirectory: false,
+              etag: 'original',
+            ),
+        ];
+        backend.resolution.complete({
+          for (final file in files)
+            file.id!: file.atPath(['Photos', file.name]).withRevision('later'),
+        });
+        final result = controller.organize(files, 'delete');
+        await backend.started.future;
+        expect(controller.deleting, isTrue);
+        expect(backend.resolutionCalls, 1);
+        if (stop) controller.stopDeletes();
+        backend.gate.complete();
+        expect(await result, !stop, reason: controller.error);
+        expect(backend.peak, 3);
+        expect(backend.inFlight, 0);
+        expect(controller.completed, stop ? 3 : 63);
+        expect(backend.calls.length, stop ? 3 : 63);
+        if (!stop) expect(backend.calls['7.jpg'], 2);
+        expect(controller.busy, isFalse);
+        expect(controller.deleting, isFalse);
+      },
+    );
+  }
+
+  for (final code in [500, 429]) {
+    test('63 Drive deletes with HTTP $code on the second file', () async {
+      final backend = _BatchDeleteBackend()..failSecond = code;
+      backend.gate.complete();
+      final controller = AppController(store: _SessionStore(), client: backend)
+        ..account = account
+        ..target = DriveTarget([]);
+      addTearDown(controller.dispose);
+      final files = [
+        for (var i = 0; i < 63; i++)
+          CloudFile(
+            path: ['$i.jpg'],
+            name: '$i.jpg',
+            isDirectory: false,
+            etag: 'original',
+          ),
+      ];
+      final deleted = <String>{};
+      expect(
+        await controller.organize(
+          files,
+          'delete',
+          onDeleted: (file) => deleted.add(file.name),
+        ),
+        isFalse,
+      );
+      expect(controller.error, contains('1.jpg: Server failure (HTTP $code)'));
+      expect(deleted, isNot(contains('1.jpg')));
+      expect(backend.calls['1.jpg'], 1);
+      expect(backend.inFlight, 0);
+      expect(controller.busy, isFalse);
+      expect(backend.folderListings, 0);
+      if (code == 500) {
+        expect(deleted, hasLength(62));
+      } else {
+        expect(backend.calls.length, lessThan(63));
+      }
+    });
+  }
 
   test('library batch resolves all files before mutating any', () async {
     final backend = _PortableBackend();

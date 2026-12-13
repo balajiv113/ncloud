@@ -23,6 +23,7 @@ class LibraryMutations {
     String operation, {
     required Account? account,
     void Function(CloudFile)? onDeleted,
+    bool Function()? stopDeleting,
     List<String>? destination,
     String? newName,
     bool favorite = true,
@@ -30,48 +31,49 @@ class LibraryMutations {
     if (account == null) {
       throw const CloudException('Sign in to manage files.');
     }
+    // Resolve timeline placeholders together before issuing any DELETEs.
+    // Do not republish the entire library once per resolved photo.
+    final ids = operation == 'delete'
+        ? {
+            for (final file in files)
+              if (file.pending && file.id != null) file.id!,
+          }
+        : const <String>{};
+    checkSession();
+    final locations = ids.length > 1
+        ? await client.resolveFileIds(account, ids.toList())
+        : null;
     final resolved = <CloudFile>[];
     for (final file in files) {
       checkSession();
-      resolved.add(await resolve(file));
+      if (stopDeleting?.call() == true) return;
+      if (locations != null && file.pending) {
+        final real = locations[file.id];
+        if (real == null ||
+            real.pending ||
+            real.id != file.id ||
+            real.isDirectory ||
+            file.readOnly) {
+          throw CloudException(
+            '${file.name} is no longer available. Refresh the selection.',
+          );
+        }
+        // Keep the selected revision as the precondition, not a replacement
+        // that happened to be found by the location lookup.
+        resolved.add(
+          file.etag?.isNotEmpty == true ? real.withRevision(file.etag) : real,
+        );
+      } else {
+        resolved.add(await resolve(file));
+      }
       checkSession();
     }
-    CloudException? firstFailure;
-    for (final (index, file) in resolved.indexed) {
+    if (operation == 'delete') {
+      await _delete(account, files, resolved, onDeleted, stopDeleting);
+      return;
+    }
+    for (final file in resolved) {
       checkSession();
-      if (operation == 'delete') {
-        try {
-          if (file.readOnly || file.canDelete == false) {
-            throw const CloudException(
-              'The server does not allow deleting this item.',
-              statusCode: 403,
-            );
-          }
-          await client.delete(account, file);
-        } on CloudException catch (error) {
-          checkSession();
-          // Continue past item-specific failures. Stop on lost connectivity,
-          // authentication failures or throttling. Never bypass If-Match.
-          if (files.length == 1 ||
-              !const {403, 404, 409, 412, 423}.contains(error.statusCode)) {
-            rethrow;
-          }
-          firstFailure ??= CloudException(
-            '${file.name}: ${error.message}',
-            statusCode: error.statusCode,
-          );
-          continue;
-        }
-        checkSession();
-        if (file.isDirectory) {
-          store.removeTree(file.path);
-        } else {
-          store.removeFile(file);
-        }
-        onDeleted?.call(files[index]);
-        onCompleted();
-        continue;
-      }
       if (file.readOnly) {
         throw const CloudException(
           'This album item is view-only. Manage its original on your server.',
@@ -103,6 +105,98 @@ class LibraryMutations {
       }
       onCompleted();
     }
-    if (firstFailure != null) throw firstFailure;
+  }
+
+  Future<void> _delete(
+    Account account,
+    List<CloudFile> originals,
+    List<CloudFile> files,
+    void Function(CloudFile)? onDeleted,
+    bool Function()? stopped,
+  ) async {
+    // Never overlap directory operations with their descendants. A small
+    // window hides network round trips for large groups of individual files.
+    final parallel = files.length >= 4 && files.every((f) => !f.isDirectory);
+    var next = 0;
+    var halt = false;
+    var serverErrors = 0;
+    CloudException? firstFailure;
+    final locked = <int>[];
+    Future<void> remove(int index, {bool retry = false}) async {
+      checkSession();
+      final file = files[index];
+      try {
+        if (file.readOnly ||
+            file.canDelete == false ||
+            originals[index].canDelete == false) {
+          throw const CloudException(
+            'The server does not allow deleting this item.',
+            statusCode: 403,
+          );
+        }
+        await client.delete(account, file);
+      } on CloudException catch (error) {
+        checkSession();
+        final revision = file.etag;
+        if (parallel &&
+            !retry &&
+            error.statusCode == 423 &&
+            revision != null &&
+            revision.isNotEmpty &&
+            !revision.startsWith('W/')) {
+          locked.add(index);
+          return;
+        }
+        if (files.length == 1) rethrow;
+        final code = error.statusCode;
+        final failure = CloudException(
+          '${file.name}: ${error.message}${code == null || error.message.contains('HTTP $code') ? '' : ' (HTTP $code)'}',
+          statusCode: error.statusCode,
+          retryable: error.retryable,
+        );
+        // A single file can fail inside Nextcloud's trash handling with 500.
+        // Leave it for manual review; stop if the server keeps failing.
+        final isolated = code == 500 && ++serverErrors == 1;
+        if (!isolated && !const {403, 404, 409, 412, 423}.contains(code)) {
+          throw failure;
+        }
+        firstFailure ??= failure;
+        return;
+      }
+      checkSession();
+      if (file.isDirectory) {
+        store.removeTree(file.path);
+      } else {
+        store.removeFile(file);
+      }
+      if (originals[index].pending) store.removeKeys([originals[index].key]);
+      onDeleted?.call(originals[index]);
+      onCompleted();
+    }
+
+    Future<void> worker() async {
+      try {
+        while (!halt && next < files.length && stopped?.call() != true) {
+          await remove(next++);
+        }
+      } catch (_) {
+        // Finish requests already sent, but don't start more on a connection,
+        // session or rate-limit failure. Never replay an ambiguous timeout.
+        halt = true;
+        rethrow;
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < (parallel ? 3 : 1); i++) worker()]);
+    // A server can briefly lock siblings while updating the trash. Retry only
+    // explicit lock rejections, serially and with the original If-Match.
+    if (locked.isNotEmpty && stopped?.call() != true) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      for (final index in locked) {
+        if (stopped?.call() == true) break;
+        await remove(index, retry: true);
+      }
+    }
+    if (firstFailure != null) throw firstFailure!;
   }
 }

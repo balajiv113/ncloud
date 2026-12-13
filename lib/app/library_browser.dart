@@ -138,6 +138,8 @@ class LibraryBrowser {
     staleBefore: () => fileStore.staleBefore,
   );
   int _loadVersion = 0;
+  ({Account? session, BrowseTarget view, int version, bool more})?
+  _interruptedAlbum;
   int _cacheGeneration = 0;
 
   static const _hydrateLimit = 120;
@@ -240,6 +242,41 @@ class LibraryBrowser {
     await _storeWrite;
   }
 
+  bool get _networkAlbum =>
+      (destination == Destination.albums && target is! PhoneAlbumTarget) ||
+      target is SharedFolderTarget;
+
+  /// A mobile OS may suspend the socket while another app is visible. Retire
+  /// the old request now, so even an error delivered after resume is stale.
+  /// Keep the published album and restart only the interrupted foreground load.
+  void suspendAlbum() {
+    if (!_networkAlbum || !_fetchingAny || _interruptedAlbum != null) return;
+    final more = loadingMore && !loading;
+    cancelLoads();
+    if (target is AlbumHomeTarget) host.invalidateCatalogue();
+    _interruptedAlbum = (
+      session: host.account,
+      view: target,
+      version: _loadVersion,
+      more: more,
+    );
+    loading = refreshing = loadingMore = false;
+  }
+
+  bool resumeAlbum() {
+    final paused = _interruptedAlbum;
+    _interruptedAlbum = null;
+    if (paused == null ||
+        host.disposed ||
+        paused.version != _loadVersion ||
+        !identical(paused.session, host.account) ||
+        !identical(paused.view, target)) {
+      return false;
+    }
+    unawaited(paused.more ? loadNextPage() : load());
+    return true;
+  }
+
   /// Resumes loading days the Timeline asked for while the app was away.
   void resumeDayRequests() {
     if (!fetchingDays && _dayRequests.isNotEmpty && host.error == null) {
@@ -257,6 +294,15 @@ class LibraryBrowser {
   Future<void> load({bool refresh = true}) async {
     _retry?.cancel();
     _retry = null;
+    if (!host.browsingActive && _networkAlbum) {
+      _interruptedAlbum = (
+        session: host.account,
+        view: target,
+        version: ++_loadVersion,
+        more: false,
+      );
+      return;
+    }
     final run = _LoadRun(
       version: ++_loadVersion,
       session: host.account,
@@ -472,7 +518,38 @@ class LibraryBrowser {
   ) async {
     final members = await client.albumFiles(run.session!, album);
     if (!_isCurrent(run)) return false;
-    listing.add(fileStore, reconcileAlbumMembers(members, _libraryFiles));
+    final known = {
+      for (final file in _libraryFiles)
+        if (file.id != null && !file.readOnly) file.id!: file,
+    };
+    final missing = {
+      for (final member in members)
+        if (member.id != null && !known.containsKey(member.id)) member.id!,
+    };
+    if (missing.isNotEmpty) {
+      // Opening an album before its originals have appeared in the Timeline
+      // must not turn accessible photos into view-only placeholders.
+      try {
+        final originals = await client.resolveFileIds(
+          run.session!,
+          missing.toList(),
+        );
+        if (!_isCurrent(run)) return false;
+        for (final entry in originals.entries) {
+          if (entry.key == entry.value.id &&
+              !entry.value.readOnly &&
+              !entry.value.isDirectory) {
+            known[entry.key] = entry.value;
+          }
+        }
+      } on UnsupportedError {
+        // Some backends expose album references without a file ID lookup.
+      } on Exception {
+        // Album-only references remain viewable if originals are unavailable.
+      }
+    }
+    if (!_isCurrent(run)) return false;
+    listing.add(fileStore, reconcileAlbumMembers(members, known.values));
     return true;
   }
 
@@ -698,9 +775,13 @@ class LibraryBrowser {
     if (pending != null) return pending;
     final generation = _cacheGeneration;
     final detection = () async {
+      // Album discovery probes the account, not a recursive album listing.
+      // Never reuse that account-wide result for a scoped Timeline.
+      final root = session.photoRoot ?? const <String>[];
+      final scoped = target is TimelineTarget;
       final days = (await client.timeline(
         session,
-        const TimelineQuery(optional: true),
+        TimelineQuery(optional: true, path: scoped ? root : const []),
       ))?.days;
       if (host.account != session ||
           host.disposed ||
@@ -708,7 +789,7 @@ class LibraryBrowser {
         return;
       }
       timelineIndexAvailable = days != null;
-      _initialDays = days;
+      _initialDays = scoped || root.isEmpty ? days : null;
     }();
     _detectingTimelineIndex = detection;
     try {
@@ -724,6 +805,7 @@ class LibraryBrowser {
     view,
     pathlessTimeline: pathlessTimeline,
     photoRoot: host.photoRoot,
+    timelineRoot: host.account?.photoRoot ?? const [],
   );
 
   ViewQuery get _query => _queryFor(target);
@@ -738,7 +820,7 @@ class LibraryBrowser {
   /// Merges a fetched batch into [listing] and shows it.
   void _mergePage(MediaListing listing, FetchedPage page, ViewQuery query) {
     final gone = listing.merge(fileStore, page);
-    if (query.isMainTimeline && gone.isNotEmpty) {
+    if (query.isMainTimeline && query.path.isEmpty && gone.isNotEmpty) {
       fileStore.removeKeys(gone);
       for (final cached in _listings.values) {
         cached.replace(const {}, gone);
@@ -761,7 +843,68 @@ class LibraryBrowser {
     }
   }
 
+  /// Collect unloaded album pages without changing scroll state or evicting
+  /// the first pages of a selection larger than the browsing cache.
+  Future<List<CloudFile>?> filesForSelection(bool Function() cancelled) async {
+    final session = host.account;
+    final listing = _activeListing;
+    final version = _loadVersion;
+    if (session == null || listing == null || loading) return null;
+    bool current() =>
+        !cancelled() &&
+        host.browsingActive &&
+        _stillShowing(listing, session, version);
+    final query = _query;
+    final selected = {for (final file in items) file.key: file};
+    if (listing.days case final days?) {
+      final missing = days
+          .where((d) => !listing.loaded.contains(d.id))
+          .toList();
+      for (var offset = 0; offset < missing.length;) {
+        if (!current()) return null;
+        final ids = chooseDayBatch(
+          missing.skip(offset),
+          limit: query.dayBatchLimit,
+        );
+        final batch = await _fetcher.fetchDays(
+          listing,
+          session,
+          query,
+          ids,
+          _storeKey(session),
+        );
+        for (final file in batch.files) {
+          selected[file.key] = file;
+        }
+        offset += ids.length;
+      }
+    } else {
+      var cursor = listing.cursor;
+      final seen = <String>{};
+      while (cursor != null) {
+        if (!current()) return null;
+        if (!seen.add(cursor)) {
+          throw const CloudException(
+            'The server repeated an album page. Refresh and try again.',
+          );
+        }
+        final page = await client.timeline(session, query.page(cursor));
+        if (page?.items == null ||
+            (page!.items!.isNotEmpty &&
+                page.items!.every((f) => selected.containsKey(f.key)))) {
+          throw const CloudException('Could not load the rest of the folder.');
+        }
+        for (final file in page.items!) {
+          selected[file.key] = file;
+        }
+        cursor = page.nextCursor;
+      }
+    }
+    return current() ? selected.values.toList() : null;
+  }
+
   Future<void> loadNextPage() async {
+    if (!host.browsingActive && _networkAlbum) return;
     final listing = _activeListing;
     final session = host.account;
     if (listing == null ||
@@ -1058,7 +1201,11 @@ class LibraryBrowser {
   String? listingKey() {
     final session = host.account;
     if (session == null) return null;
-    return 'browse-v6|${session.storageKey}|${target.cacheKey}';
+    final root = session.photoRoot;
+    final scope = target is TimelineTarget && root != null && root.isNotEmpty
+        ? ':${root.map(Uri.encodeComponent).join('/')}'
+        : '';
+    return 'browse-v6|${session.storageKey}|${target.cacheKey}$scope';
   }
 }
 

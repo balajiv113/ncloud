@@ -28,6 +28,132 @@ String page(int offset, int count) => multistatus(
 );
 
 void main() {
+  testWidgets(
+    'choosing a source scopes Timeline and Smart Albums and stays on the current tab',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = await pumpSampleLibrary(tester);
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('View options'));
+      await tap(find.text('Choose photo source'));
+      await tap(find.widgetWithText(ListTile, 'Photos'));
+      await tap(find.widgetWithText(ListTile, 'Family'));
+      await tap(find.text('Use this folder'));
+      expect(c.destination, Destination.timeline);
+      expect(c.items, hasLength(4));
+      expect(c.items.every((f) => f.path.contains('Family')), isTrue);
+      await tap(find.byTooltip('Select all'));
+      expect(find.text('4 selected'), findsOneWidget);
+      await tap(find.byTooltip('Deselect all'));
+      await tap(find.byTooltip('Albums'));
+      expect(c.smartAlbums.map((a) => a.name), ['Coast & country']);
+      await tap(find.byTooltip('View options'));
+      await tap(find.text('Choose photo source'));
+      await tap(find.widgetWithText(ListTile, 'Photos'));
+      await tap(find.widgetWithText(ListTile, 'Travel'));
+      await tap(find.text('Use this folder'));
+      expect(c.destination, Destination.albums);
+      expect(
+        c.smartAlbums.map((a) => a.name),
+        unorderedEquals(['Kyoto', 'Dolomites']),
+      );
+      await tap(find.text('Kyoto'));
+      await tap(find.byTooltip('Select all'));
+      expect(find.text('4 selected'), findsOneWidget);
+      await tap(find.byTooltip('Deselect all'));
+      expect(find.byTooltip('Delete selected'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'select all in an opened album includes the unloaded pages and excludes siblings',
+    (tester) async {
+      final files = sampleFiles();
+      final first = files.firstWhere((f) => f.isImage);
+      final folder = first.path.take(first.path.length - 1).toList();
+      for (var i = 0; i < 215; i++) {
+        files.add(first.atPath([...folder, 'extra$i.jpg']));
+      }
+      final c = await pumpSampleLibrary(
+        tester,
+        controller: sampleController(SampleLibrary(files: files)),
+      );
+      await c.openSmartAlbum(folder);
+      await tester.pumpAndSettle();
+      expect(c.hasMore, isTrue);
+      await tester.tap(find.byTooltip('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('219 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Deselect all'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Select all'), findsOneWidget);
+    },
+  );
+
+  for (final lateError in [false, true]) {
+    test(
+      'interrupted album restarts only on resume and ignores an old error (late=$lateError)',
+      () async {
+        final pending = Completer<http.Response>();
+        final first = Completer<void>();
+        final loaded = Completer<void>();
+        var calls = 0;
+        final c =
+            AppController(
+                store: MemoryStore(),
+                client: NextcloudClient(
+                  transport: MockClient((request) async {
+                    if (request.method != 'SEARCH') {
+                      return http.Response('', 404);
+                    }
+                    calls++;
+                    if (calls == 1) {
+                      first.complete();
+                      return pending.future;
+                    }
+                    return http.Response(page(0, 1), 207);
+                  }),
+                ),
+              )
+              ..account = account
+              ..timelineIndexAvailable = false;
+        addTearDown(c.dispose);
+        c.addListener(() {
+          if (!c.loading && c.items.isNotEmpty && !loaded.isCompleted) {
+            loaded.complete();
+          }
+        });
+        final original = c.openSmartAlbum(['Photos']);
+        await first.future;
+        c.setBrowsingActive(false);
+        if (!lateError) {
+          pending.complete(http.Response('', 503));
+          await original;
+        }
+        expect(calls, 1);
+        expect(c.error, isNull);
+        c.setBrowsingActive(true);
+        c.setBrowsingActive(true);
+        await loaded.future;
+        if (lateError) {
+          pending.complete(http.Response('', 503));
+          await original;
+        }
+        expect(calls, 2);
+        expect(c.error, isNull);
+        expect(c.offline, isFalse);
+        expect(c.items.single.name, 'photo-0.jpg');
+      },
+    );
+  }
   test(
     'album reconciliation distinguishes missing metadata from zero values',
     () {
