@@ -258,10 +258,19 @@ abstract interface class CloudSearch {
 
 /// A file on the server and the SHA-1 the server stores for it, when it has one.
 class RemoteChecksum {
-  const RemoteChecksum(this.path, this.sha1, {this.size = -1, this.modified});
+  const RemoteChecksum(
+    this.path,
+    this.sha1, {
+    this.size = -1,
+    this.modified,
+    this.etag,
+  });
 
   final List<String> path;
   final String? sha1;
+
+  /// The file's revision from the same listing, not the folder's revision.
+  final String? etag;
 
   /// The file's size in bytes, or -1 when the listing did not report it.
   final int size;

@@ -52,7 +52,7 @@ class FolderPair {
   final List<String> remote;
   final bool wifiOnly;
 
-  /// Whether a cloud file with the same name, size and capture time counts as
+  /// Whether a cloud file with the same name, size and modification time counts as
   /// the same photo without being read. Off by default: names and sizes can
   /// repeat for different photos, so this is an explicit choice.
   final bool trustNameSize;

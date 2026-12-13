@@ -347,7 +347,7 @@ Future<String> _testRealAlbum() async {
   final source = original!;
   _require(
     folder.kind == DeviceSourceKind.photoAlbum &&
-        source.size == -1 &&
+        source.size >= -1 &&
         source.revision?.isNotEmpty == true,
     'PhotoKit must provide a revisioned album original.',
   );
@@ -359,6 +359,10 @@ Future<String> _testRealAlbum() async {
   try {
     bytes = await staged.readAsBytes();
     _require(bytes.isNotEmpty, 'PhotoKit original export was empty.');
+    _require(
+      source.size == -1 || source.size == bytes.length,
+      'The listed PhotoKit resource size must match its exported bytes.',
+    );
   } finally {
     await access.discard(staged);
   }

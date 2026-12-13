@@ -31,6 +31,8 @@ const _listing = '''
       <d:prop>
         <d:resourcetype/>
         <d:getetag>"file-etag"</d:getetag>
+        <d:getcontentlength>512</d:getcontentlength>
+        <d:getlastmodified>Tue, 14 Nov 2023 22:13:20 GMT</d:getlastmodified>
         <oc:checksums><oc:checksum>SHA1:ABCDEF0123 MD5:9f</oc:checksum></oc:checksums>
       </d:prop>
       <d:status>HTTP/1.1 200 OK</d:status>
@@ -66,6 +68,12 @@ void main() {
         'Photos/b.jpg',
       ]);
       expect(listing.files.first.sha1, 'abcdef0123');
+      expect(listing.files.first.etag, '"file-etag"');
+      expect(listing.files.first.size, 512);
+      expect(
+        listing.files.first.modified,
+        DateTime.utc(2023, 11, 14, 22, 13, 20),
+      );
     },
   );
 

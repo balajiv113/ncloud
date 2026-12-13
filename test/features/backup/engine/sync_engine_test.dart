@@ -211,6 +211,87 @@ void main() {
 
   group('a file already on the server', () {
     test(
+      'trusted folder settles in one listing with no per-file reads, then strict mode verifies again',
+      () async {
+        final modified = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+        for (var i = 0; i < 120; i++) {
+          final data = bytes(i);
+          device.add('image$i.jpg', data);
+          server.put(
+            'Backup/Camera/image$i.jpg',
+            data,
+            modified: modified,
+            sha1: sha1Of(data),
+          );
+        }
+        await run(concurrency: 8, trustNameSize: true);
+        expect(progress.recognised, 120);
+        expect(server.checksumListings, 1);
+        expect(server.stats, 1, reason: 'only the destination folder itself');
+        expect(device.exports, 0);
+        expect(server.downloads, 0);
+        expect(server.uploads, 0);
+        final receipt = await journal.receipt('p', 'local', ['image0.jpg']);
+        expect(receipt?['fingerprint'], isNull);
+        expect(receipt?['target_version'], startsWith('metadata:'));
+        await run(concurrency: 8);
+        expect(progress.recognised, 120);
+        expect(device.exports, 120);
+        expect(
+          server.stats,
+          2,
+          reason: 'strict mode reuses the listed checksums and revisions',
+        );
+        expect(server.downloads, 0);
+        expect(server.uploads, 0);
+      },
+    );
+
+    test(
+      'incomplete metadata, a changed date or a different folder cannot close a file on name alone',
+      () async {
+        for (final (index, name) in [
+          'old.jpg',
+          'undated.jpg',
+          'elsewhere.jpg',
+          'new.jpg',
+        ].indexed) {
+          device.add(name, bytes(index));
+        }
+        server.put(
+          'Backup/Camera/old.jpg',
+          bytes(123),
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000002000),
+        );
+        server.put('Backup/Camera/undated.jpg', bytes(124));
+        server.put(
+          'Backup/Camera/nested/elsewhere.jpg',
+          bytes(125),
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
+        await run(trustNameSize: true);
+        expect(device.exports, greaterThanOrEqualTo(4));
+        expect(progress.transferred, 4);
+        expect(progress.recognised, 0);
+        expect(server.files['Backup/Camera/old.jpg']!.bytes, bytes(123));
+      },
+    );
+
+    test('missing listing ETag falls back to a file check', () async {
+      final data = bytes(52);
+      device.add('a.jpg', data);
+      server.omitListingRevisions = true;
+      server.put(
+        'Backup/Camera/a.jpg',
+        data,
+        modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+      );
+      await run(trustNameSize: true);
+      expect(server.stats, 2);
+      expect(server.downloads, 1);
+      expect(progress.recognised, 1);
+    });
+    test(
       'cloud verification overlaps reads, shares one listing and waits before upload',
       () async {
         for (var i = 0; i < 20; i++) {
@@ -242,6 +323,11 @@ void main() {
         ).run(account, pair());
         expect(peak, inInclusiveRange(2, 4));
         expect(server.checksumListings, 1);
+        expect(
+          server.stats,
+          1,
+          reason: 'no per-file PROPFIND before content checks',
+        );
         expect(checkedAtUpload, 21);
         expect(progress.recognised, 20);
         expect(server.uploads, 1);

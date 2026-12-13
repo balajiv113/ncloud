@@ -22,6 +22,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
 
   int listings = 0;
   int checksumListings = 0;
+  bool omitListingRevisions = false;
   Future<void> Function()? beforeDownload;
   int entriesListed = 0;
   int stats = 0;
@@ -53,6 +54,7 @@ class FakeServer implements CloudBackend, ResumableUploads, CloudChecksums {
             RemoteChecksum(
               entry.key.split('/'),
               entry.value.sha1,
+              etag: omitListingRevisions ? null : entry.value.etag,
               size: entry.value.size,
               modified: modifiedAt[entry.key],
             ),

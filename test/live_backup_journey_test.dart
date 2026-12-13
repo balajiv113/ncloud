@@ -40,6 +40,7 @@ void main() {
       Future<SyncProgress> run(
         String database, {
         bool interrupt = false,
+        bool trustMetadata = false,
       }) async {
         final journal = SyncJournal(
           path: '${root.path}/$database.db',
@@ -58,7 +59,12 @@ void main() {
             onChanged: () {},
             resumableFrom: 6 * 1024 * 1024,
           );
-          await engine.run(account, pair);
+          await engine.run(
+            account,
+            trustMetadata
+                ? FolderPair.fromJson({...pair.toJson(), 'trustNameSize': true})
+                : pair,
+          );
           expect(p.problems, 0);
           return p;
         } finally {
@@ -70,6 +76,15 @@ void main() {
         device.add('image$i.jpg', [1, 2, 3, i]);
       }
       expect((await run('original')).transferred, 12);
+      final before = device.exports;
+      final trusted = await run('metadata', trustMetadata: true);
+      expect(trusted.recognised, 12);
+      expect(
+        device.exports,
+        before,
+        reason:
+            'the folder listing should verify matching metadata without exporting any originals',
+      );
       await expectLater(
         run('fresh', interrupt: true),
         throwsA(isA<SyncStopped>()),

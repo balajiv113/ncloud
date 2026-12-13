@@ -237,6 +237,12 @@ Future<RemovalPlan> verify({
       continue;
     }
     final parent = receipt.target.take(receipt.target.length - 1).toList();
+    if (receipt.targetVersion.startsWith('metadata:')) {
+      reasons[key] = KeepReason.notBackedUp;
+      details[key] =
+          'Only metadata matched. Turn off matching by name, size and date and run backup to verify content.';
+      continue;
+    }
     final onServer = (await folder(parent))[receipt.target.last];
     final parts = receipt.targetVersion.split('|');
     final size = receipt.size ?? int.tryParse(parts.last);
