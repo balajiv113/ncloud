@@ -138,6 +138,8 @@ class LibraryBrowser {
     staleBefore: () => fileStore.staleBefore,
   );
   int _loadVersion = 0;
+  Future<List<CloudFile>?>? _albumSnapshot;
+  int _snapshotVersion = -1;
   ({Account? session, BrowseTarget view, int version, bool more})?
   _interruptedAlbum;
   int _cacheGeneration = 0;
@@ -199,6 +201,7 @@ class LibraryBrowser {
 
   /// Forgets everything about the signed-in account.
   void reset() {
+    _albumSnapshot = null;
     _retry?.cancel();
     _retry = null;
     offline = false;
@@ -372,6 +375,7 @@ class LibraryBrowser {
 
   /// Shows what is already known for the view while the load runs.
   void _startLoad(_LoadRun run, {required bool keepItems}) {
+    _albumSnapshot = null;
     offline = false;
     loading = true;
     refreshing = keepItems && items.isNotEmpty;
@@ -843,9 +847,45 @@ class LibraryBrowser {
     }
   }
 
+  /// A paged server doesn't report its total. Count and Select all use the
+  /// same snapshot, limited to the currently open album and load generation.
+  Future<List<CloudFile>?> albumSnapshot() {
+    if (_snapshotVersion == _loadVersion && _albumSnapshot != null) {
+      return _albumSnapshot!;
+    }
+    _snapshotVersion = _loadVersion;
+    final version = _loadVersion;
+    final request = _collectSelection(() => false);
+    _albumSnapshot = request;
+    request.then(
+      (files) {
+        if (files == null && _snapshotVersion == version) _albumSnapshot = null;
+      },
+      onError: (Object error) {
+        if (_snapshotVersion == version) _albumSnapshot = null;
+      },
+    );
+    return request;
+  }
+
+  Future<List<CloudFile>?> filesForSelection(
+    bool Function() cancelled, {
+    Set<int>? days,
+  }) async {
+    final version = _loadVersion;
+    final files = _snapshotVersion == version && _albumSnapshot != null
+        ? await _albumSnapshot
+        : await _collectSelection(cancelled, onlyDays: days);
+    if (cancelled() || version != _loadVersion) return null;
+    return files;
+  }
+
   /// Collect unloaded album pages without changing scroll state or evicting
   /// the first pages of a selection larger than the browsing cache.
-  Future<List<CloudFile>?> filesForSelection(bool Function() cancelled) async {
+  Future<List<CloudFile>?> _collectSelection(
+    bool Function() cancelled, {
+    Set<int>? onlyDays,
+  }) async {
     final session = host.account;
     final listing = _activeListing;
     final version = _loadVersion;
@@ -858,7 +898,11 @@ class LibraryBrowser {
     final selected = {for (final file in items) file.key: file};
     if (listing.days case final days?) {
       final missing = days
-          .where((d) => !listing.loaded.contains(d.id))
+          .where(
+            (d) =>
+                !listing.loaded.contains(d.id) &&
+                (onlyDays == null || onlyDays.contains(d.id)),
+          )
           .toList();
       for (var offset = 0; offset < missing.length;) {
         if (!current()) return null;

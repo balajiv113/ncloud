@@ -43,7 +43,13 @@ class TimelineSlivers extends StatelessWidget {
   final void Function(CloudFile file) onToggle;
 
   /// Selects, or when [all] are already selected clears, a section's files.
-  final void Function(List<CloudFile> files, bool all) onToggleSection;
+  final void Function(
+    List<CloudFile> files,
+    bool all,
+    DateTime? date,
+    List<int> pending,
+  )
+  onToggleSection;
   final void Function(Iterable<int> days) wantDays;
 
   @override
@@ -122,7 +128,8 @@ class TimelineSlivers extends StatelessWidget {
                   eligible.isNotEmpty &&
                   eligible.every((f) => selected.contains(f.key));
               return Padding(
-                padding: const EdgeInsets.only(left: 16, right: 4),
+                // Keep the whole selection target clear of the scrubber.
+                padding: const EdgeInsets.only(left: 16, right: 48),
                 child: Row(
                   children: [
                     Expanded(
@@ -139,9 +146,16 @@ class TimelineSlivers extends StatelessWidget {
                     IconButton(
                       tooltip: 'Select ${section.label}',
                       iconSize: 18,
-                      onPressed: eligible.isEmpty || controller.busy
+                      onPressed:
+                          (eligible.isEmpty && section.pending.isEmpty) ||
+                              controller.busy
                           ? null
-                          : () => onToggleSection(section.files, all),
+                          : () => onToggleSection(
+                              section.files,
+                              all,
+                              section.date,
+                              section.pending,
+                            ),
                       icon: Icon(
                         all ? Icons.check_circle : Icons.radio_button_unchecked,
                       ),

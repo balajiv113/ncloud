@@ -175,7 +175,9 @@ class TimelineScrubberState extends State<TimelineScrubber> {
                 width: 48,
                 child: GestureDetector(
                   key: const ValueKey('timeline-scrubber-edge'),
-                  behavior: HitTestBehavior.opaque,
+                  // Listen for edge drags without swallowing taps or long
+                  // presses on photo tiles behind the transparent track.
+                  behavior: HitTestBehavior.translucent,
                   dragStartBehavior: DragStartBehavior.down,
                   onVerticalDragStart: (details) => _startDrag(details, track),
                   onVerticalDragUpdate: (details) =>

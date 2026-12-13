@@ -28,7 +28,13 @@ class LibraryScope {
   final void Function(CloudFile file) toggle;
 
   /// Selects, or when [all] are already selected clears, a group of files.
-  final void Function(List<CloudFile> files, bool all) toggleSection;
+  final void Function(
+    List<CloudFile> files,
+    bool all,
+    DateTime? date,
+    List<int> pending,
+  )
+  toggleSection;
 
   /// Asks for indexed days whose photos should load.
   final void Function(Iterable<int> days) wantDays;

@@ -7,6 +7,7 @@ class AlbumContext extends StatelessWidget {
   const AlbumContext({
     super.key,
     required this.itemCount,
+    this.partial = false,
     required this.includesSubfolders,
     required this.subfolders,
     required this.selected,
@@ -17,6 +18,7 @@ class AlbumContext extends StatelessWidget {
   });
 
   final int itemCount;
+  final bool partial;
   final bool includesSubfolders;
   final List<List<String>> subfolders;
 
@@ -39,7 +41,7 @@ class AlbumContext extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                '$itemCount items'
+                '$itemCount ${itemCount == 1 ? 'item' : 'items'}${partial ? ' loaded' : ''}'
                 '${includesSubfolders ? ', including subfolders' : ', in this folder only'}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),

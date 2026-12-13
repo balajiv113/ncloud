@@ -687,8 +687,11 @@ class AppController extends ChangeNotifier implements StatusSink {
   }
 
   Future<void> loadNextPage() => _browser.loadNextPage();
-  Future<List<CloudFile>?> filesForSelection(bool Function() cancelled) =>
-      _browser.filesForSelection(cancelled);
+  Future<List<CloudFile>?> albumSnapshot() => _browser.albumSnapshot();
+  Future<List<CloudFile>?> filesForSelection(
+    bool Function() cancelled, {
+    Set<int>? days,
+  }) => _browser.filesForSelection(cancelled, days: days);
   Future<bool> checkForChanges({
     Set<String>? changedFileIds,
     bool force = false,

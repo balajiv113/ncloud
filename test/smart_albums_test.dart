@@ -86,9 +86,22 @@ void main() {
         tester,
         controller: sampleController(SampleLibrary(files: files)),
       );
+      expect(c.hasMore, isTrue);
+      await tester.tap(find.byTooltip('Select Today'));
+      await tester.pumpAndSettle();
+      expect(find.text('217 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Select all'));
+      await tester.pumpAndSettle();
+      expect(find.text('227 selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Deselect all'));
+      await tester.pumpAndSettle();
       await c.openSmartAlbum(folder);
       await tester.pumpAndSettle();
       expect(c.hasMore, isTrue);
+      expect(find.textContaining('219 items'), findsOneWidget);
+      await tester.tap(find.byTooltip('Select Today'));
+      await tester.pumpAndSettle();
+      expect(find.text('217 selected'), findsOneWidget);
       await tester.tap(find.byTooltip('Select all'));
       await tester.pumpAndSettle();
       expect(find.text('219 selected'), findsOneWidget);

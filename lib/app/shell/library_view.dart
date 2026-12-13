@@ -4,20 +4,18 @@ enum MediaFilter { all, photos, videos, favorites }
 
 enum LibrarySort { newest, oldest, name, size }
 
-/// The files a view shows after the search text, sub-folder, media filter and
-/// sort. Folders come first and ties fall back to the file key, so the order
-/// is stable.
-List<CloudFile> filterAndSortFiles(
+/// Shared by the album counter, selection and grid. Counting does not need
+/// to sort or build a second list of every item in the album.
+Iterable<CloudFile> filteredFiles(
   Iterable<CloudFile> files, {
   required String query,
   List<String>? subfolder,
   required MediaFilter filter,
-  required LibrarySort sort,
   required bool drive,
   required bool collection,
 }) {
   final needle = query.toLowerCase();
-  final visible = files.where((f) {
+  return files.where((f) {
     if (needle.isNotEmpty && !f.name.toLowerCase().contains(needle)) {
       return false;
     }
@@ -31,6 +29,26 @@ List<CloudFile> filterAndSortFiles(
       MediaFilter.favorites => f.favorite,
     };
   });
+}
+
+/// Folders come first and ties fall back to the file key for a stable order.
+List<CloudFile> filterAndSortFiles(
+  Iterable<CloudFile> files, {
+  required String query,
+  List<String>? subfolder,
+  required MediaFilter filter,
+  required LibrarySort sort,
+  required bool drive,
+  required bool collection,
+}) {
+  final visible = filteredFiles(
+    files,
+    query: query,
+    subfolder: subfolder,
+    filter: filter,
+    drive: drive,
+    collection: collection,
+  );
   // Sorting compares each file many times, so what it compares is worked out
   // once per file: building a key or a date inside the comparator costs far
   // more than the sort itself on a large library.

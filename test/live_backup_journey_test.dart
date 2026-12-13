@@ -27,6 +27,42 @@ import 'support/backup_fakes.dart';
 void main() {
   final password = Platform.environment['NCLOUD_JOURNEY_PASSWORD'];
   test(
+    'real Nextcloud: select every photo across album and timeline pages',
+    () async {
+      final client = NextcloudClient();
+      final account = await client.authenticate(
+        Uri.parse('http://127.0.0.1:18081'),
+        'journey',
+        password!,
+      );
+      final folder = ['Selection-${DateTime.now().microsecondsSinceEpoch}'];
+      final app = AppController(store: MemoryStore(), client: client)
+        ..account = account.withPhotoRoot(folder)
+        ..timelineIndexAvailable = false;
+      addTearDown(app.dispose);
+      await client.ensureFolder(account, folder);
+      final jpg = image.encodeJpg(image.Image(width: 8, height: 8));
+      final names = List.generate(211, (i) => 'image-$i.jpg');
+      await runConcurrently(names, 3, (name) async {
+        await client.uploadNew(
+          account,
+          [...folder, name],
+          Stream.value(jpg),
+          jpg.length,
+          modified: DateTime.utc(2020),
+        );
+      });
+      for (final target in [const TimelineTarget(), SmartAlbumTarget(folder)]) {
+        await app.open(target);
+        expect(app.error, isNull);
+        final selected = await app.filesForSelection(() => false);
+        expect(selected!.map((f) => f.name), unorderedEquals(names));
+      }
+    },
+    skip: password == null,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+  test(
     'real Nextcloud: delete 63 individual files and refresh Drive',
     () async {
       final client = NextcloudClient();

@@ -67,7 +67,8 @@ class _AppShellState extends State<AppShell>
   int _pinchBase = 3;
   double _pinchStart = 0;
   int _prefetchBudget = 2;
-  bool _selectedAllPages = false;
+  Object? _selectionRequest;
+  List<CloudFile>? _completeSelection;
   AppController get c => widget.controller;
   bool get _album => c.destination == Destination.albums;
   bool get _drive => c.destination == Destination.drive;
@@ -232,7 +233,9 @@ class _AppShellState extends State<AppShell>
   void _activity() => _changes?.activity();
 
   Future<bool> _checkForChanges(Set<String>? ids, bool pushed) async {
-    if (!_foreground || _view.selecting) return false;
+    if (!_foreground || _view.selecting || _selectionRequest != null) {
+      return false;
+    }
     final changed = await c.checkForChanges(changedFileIds: ids, force: pushed);
     if (!mounted) return changed;
     if (changed &&
@@ -273,7 +276,7 @@ class _AppShellState extends State<AppShell>
     if (!_scroll.hasClients ||
         _albumHome ||
         _drive ||
-        _view.selecting ||
+        _selectionRequest != null ||
         _view.query.isNotEmpty ||
         _prefetchBudget <= 0 ||
         c.loading ||
@@ -295,7 +298,8 @@ class _AppShellState extends State<AppShell>
   }
 
   void _reset({bool keepAlbumSection = false}) {
-    _selectedAllPages = false;
+    _completeSelection = null;
+    _selectionRequest = null;
     _search.clear();
     _view.reset(keepAlbumSection: keepAlbumSection);
     _prefetchBudget = 2;
@@ -366,7 +370,6 @@ class _AppShellState extends State<AppShell>
 
   void _toggle(CloudFile file) {
     if (c.busy || file.readOnly) return;
-    _selectedAllPages = false;
     HapticFeedback.selectionClick();
     setState(() => _view.toggle(file));
   }
@@ -435,6 +438,7 @@ class _AppShellState extends State<AppShell>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _prefetch();
     });
+    if (!_view.selecting) _completeSelection = null;
     final files = _albumHome ? <CloudFile>[] : _visible;
     // Search can also show results outside the open folder. Never include
     // those in a folder-wide action, even when the names match.
@@ -448,7 +452,11 @@ class _AppShellState extends State<AppShell>
     );
     final allSelected =
         _view.selecting &&
-        (!c.hasMore || _selectedAllPages) &&
+        (!c.hasMore ||
+            _completeSelection != null &&
+                _completeSelection!.every(
+                  (f) => _view.selected.containsKey(f.key),
+                )) &&
         selectable.every((f) => _view.selected.containsKey(f.key));
     final theme = Theme.of(context);
     final detail =
@@ -480,8 +488,17 @@ class _AppShellState extends State<AppShell>
             ? 'Videos'
             : 'Photos');
     return PopScope(
-      canPop: !_view.selecting && !detail && c.directory.isEmpty && !c.busy,
+      canPop:
+          _selectionRequest == null &&
+          !_view.selecting &&
+          !detail &&
+          c.directory.isEmpty &&
+          !c.busy,
       onPopInvokedWithResult: (didPop, _) {
+        if (_selectionRequest != null) {
+          setState(() => _selectionRequest = null);
+          return;
+        }
         if (!didPop && !c.busy) _back();
       },
       child: Scaffold(
@@ -809,6 +826,25 @@ class _AppShellState extends State<AppShell>
                         selecting: _view.selecting,
                         showChanges: _showChanges,
                       ),
+                    if (_selectionRequest != null) ...[
+                      const ModalBarrier(
+                        dismissible: false,
+                        color: Colors.black38,
+                      ),
+                      Center(
+                        child: AlertDialog(
+                          title: const Text('Selecting photos and videos'),
+                          content: const LinearProgressIndicator(),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  setState(() => _selectionRequest = null),
+                              child: const Text('Cancel'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -822,7 +858,9 @@ class _AppShellState extends State<AppShell>
                 child: const Icon(Icons.add),
               )
             : null,
-        bottomNavigationBar: c.deleting
+        bottomNavigationBar: _selectionRequest != null
+            ? null
+            : c.deleting
             ? SafeArea(
                 top: false,
                 child: Material(
@@ -913,7 +951,7 @@ class _AppShellState extends State<AppShell>
     reset: _resetView,
     selectSubfolder: (path) => setState(() {
       _view.selected.clear();
-      _selectedAllPages = false;
+      _completeSelection = null;
       _view.subfolder = path;
     }),
   );
@@ -969,15 +1007,30 @@ class _AppShellState extends State<AppShell>
 
   /// Selects every selectable file of a section, or clears them when all are
   /// already selected.
-  void _toggleSection(List<CloudFile> files, bool all) => setState(() {
-    _selectedAllPages = false;
-    _view.toggleAll(files, all);
-  });
+  void _toggleSection(
+    List<CloudFile> files,
+    bool all,
+    DateTime? date,
+    List<int> pending,
+  ) {
+    if (date != null &&
+        c.hasMore &&
+        (!_scope.indexedLayout || pending.isNotEmpty)) {
+      unawaited(_selectAll(files, all, section: date, pending: pending));
+      return;
+    }
+    setState(() => _view.toggleAll(files, all));
+  }
 
-  Future<void> _selectAll(Iterable<CloudFile> visible, bool all) async {
-    if (all) {
+  Future<void> _selectAll(
+    Iterable<CloudFile> visible,
+    bool all, {
+    DateTime? section,
+    List<int> pending = const [],
+  }) async {
+    if (all && section == null) {
       setState(() {
-        _selectedAllPages = false;
+        _completeSelection = null;
         _view.selected.clear();
       });
       return;
@@ -988,57 +1041,67 @@ class _AppShellState extends State<AppShell>
     }
     final target = c.target;
     final account = c.account;
-    var cancelled = false;
-    final request = c.filesForSelection(() => cancelled || !mounted);
-    final files = await showDialog<List<CloudFile>>(
-      context: context,
-      builder: (dialog) {
-        return FutureBuilder(
-          future: request,
-          builder: (_, snapshot) {
-            if (snapshot.connectionState == ConnectionState.done &&
-                !snapshot.hasError) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (dialog.mounted &&
-                    ModalRoute.of(dialog)?.isCurrent == true) {
-                  Navigator.pop(dialog, snapshot.data);
-                }
-              });
-            }
-            return AlertDialog(
-              title: const Text('Select all'),
-              content: snapshot.hasError
-                  ? const Text(
-                      'Could not load every page. Refresh and try again.',
-                    )
-                  : const LinearProgressIndicator(),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialog),
-                  child: Text(snapshot.hasError ? 'Close' : 'Cancel'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    cancelled = true;
-    if (!mounted ||
-        files == null ||
+    final request = Object();
+    setState(() => _selectionRequest = request);
+    bool cancelled() =>
+        !mounted ||
+        _selectionRequest != request ||
         !identical(target, c.target) ||
-        !identical(account, c.account)) {
-      return;
+        !identical(account, c.account);
+    try {
+      final files = await c.filesForSelection(
+        cancelled,
+        days: pending.isEmpty ? null : pending.toSet(),
+      );
+      if (!mounted || cancelled()) return;
+      if (files == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The library changed while selecting. Please try again.',
+            ),
+          ),
+        );
+        return;
+      }
+      final matches =
+          filteredFiles(
+            files,
+            query: _view.query,
+            subfolder: _view.subfolder,
+            filter: _view.filter,
+            drive: false,
+            collection: _collection,
+          ).where((file) {
+            if (file.readOnly) return false;
+            if (section == null) return true;
+            final date = file.timelineDate?.toLocal();
+            return date != null &&
+                date.year == section.year &&
+                date.month == section.month &&
+                (_view.density >= 5 || date.day == section.day);
+          }).toList();
+      if (matches.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No selectable cloud files in this view.'),
+          ),
+        );
+        return;
+      }
+      if (section == null) _completeSelection = matches;
+      _view.toggleAll(
+        matches,
+        section != null &&
+            matches.every((file) => _view.selected.containsKey(file.key)),
+      );
+    } catch (error) {
+      if (mounted && !cancelled()) showError(context, error);
+    } finally {
+      if (mounted && _selectionRequest == request) {
+        setState(() => _selectionRequest = null);
+      }
     }
-    final matches = _view.visibleFiles(
-      files,
-      drive: false,
-      collection: _collection,
-    );
-    setState(() {
-      _view.toggleAll(matches, false);
-      _selectedAllPages = true;
-    });
   }
 
   Future<void> _viewOptions() => showViewOptions(
