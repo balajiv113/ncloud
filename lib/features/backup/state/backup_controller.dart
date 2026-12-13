@@ -487,6 +487,123 @@ class BackupController extends ChangeNotifier {
     _notify();
   }
 
+  /// Nextcloud Photos may derive a later date from the filename even when
+  /// WebDAV kept the correct mtime. Only use a prepared date for the exact
+  /// revision we uploaded, never for a replacement or a metadata-only match.
+  Future<List<CloudFile>> restoreImportDates(
+    Account session,
+    List<CloudFile> files,
+  ) async {
+    if (_disposed || !loaded || syncAccount(session) != _owner) return files;
+    final corrected = <String, CloudFile>{};
+    try {
+      for (final pair in List.of(pairs)) {
+        if (!pair.directDestination ||
+            !PreparedImport.matches(pair) ||
+            pair.account != syncAccount(session)) {
+          continue;
+        }
+        final candidates = files
+            .where(
+              (f) =>
+                  f.captureDay == null &&
+                  f.taken != null &&
+                  f.modified != null &&
+                  f.taken!.difference(f.modified!).inHours >= 24 &&
+                  f.path.length == pair.remote.length + 1 &&
+                  pathStartsWith(f.path, pair.remote),
+            )
+            .toList();
+        if (candidates.isEmpty) continue;
+        final receipts = await journal.receiptsFor(
+          pair.id,
+          candidates.map((f) => [f.name]),
+        );
+        final uncertain = await PreparedImport(
+          pair.id,
+          base: importBase,
+        ).uncertainDates();
+        for (final file in candidates) {
+          final r = receipts[_key([file.name])];
+          if (r == null ||
+              r.target.length != 1 ||
+              r.target.single != file.name ||
+              uncertain.containsKey(file.name) ||
+              r.size != file.size ||
+              file.etag?.isNotEmpty != true) {
+            continue;
+          }
+          final revision = r.targetVersion.split('|').first.replaceAll('"', '');
+          if (revision != file.etag!.replaceAll('"', '')) continue;
+          final millis = int.tryParse(r.version.split('|').last);
+          if (millis == null ||
+              millis ~/ 1000 != file.modified!.millisecondsSinceEpoch ~/ 1000) {
+            continue;
+          }
+          corrected[file.key] = file.withCaptureDate(file.modified!, file.etag);
+        }
+      }
+    } on Exception {
+      // An unavailable local import journal must not block cloud browsing.
+      return files;
+    }
+    return corrected.isEmpty
+        ? files
+        : [for (final f in files) corrected[f.key] ?? f];
+  }
+
+  /// Read-only comparison using one destination listing, including receipts
+  /// for renamed files and copies recognized in an earlier run.
+  Future<({int checked, List<String> rows, List<String> matching})>
+  checkImportDates(FolderPair pair) async {
+    final session = _sessionFor(pair);
+    if (!pair.directDestination || !PreparedImport.matches(pair)) {
+      throw const FormatException('Select a flat import.');
+    }
+    final source = PreparedImport(pair.id, base: importBase);
+    final local = await source.list(pair.folder.token, const []);
+    final receipts = await journal.receiptsFor(
+      pair.id,
+      local
+          .where((f) => !f.directory && !f.name.toLowerCase().endsWith('.xmp'))
+          .map((f) => [f.name]),
+    );
+    final uncertain = await source.uncertainDates();
+    final listing = await client.listFolder(session, pair.cloudRoot);
+    _sessionFor(pair);
+    final remote = {for (final file in listing.children) file.key: file};
+    final rows = <String>[];
+    final matching = <String>[];
+    String day(DateTime? date) =>
+        date?.toLocal().toIso8601String().substring(0, 10) ?? 'unknown';
+    final today = day(DateTime.now());
+    for (final receipt in receipts.values) {
+      final name = receipt.path.last;
+      final path = [...pair.cloudRoot, ...receipt.target];
+      final file = remote[path.map(Uri.encodeComponent).join('/')];
+      final millis = int.tryParse(receipt.version.split('|').last);
+      if (millis == null) continue;
+      final prepared = DateTime.fromMillisecondsSinceEpoch(millis);
+      final reasons = [
+        ?uncertain[name],
+        if (file == null)
+          'Not in destination listing'
+        else ...[
+          if (file.modified?.millisecondsSinceEpoch == null ||
+              file.modified!.millisecondsSinceEpoch ~/ 1000 != millis ~/ 1000)
+            'File modification time differs',
+          if (day(file.timelineDate) != day(prepared))
+            'Nextcloud Photos date differs',
+          if (day(file.timelineDate) == today) 'Dated today on Nextcloud',
+        ],
+      ];
+      (reasons.isEmpty ? matching : rows).add(
+        '${receipt.target.join('/')}\tPrepared: ${day(prepared)} · WebDAV: ${day(file?.modified)} · Photos metadata: ${day(file?.taken)}\n${reasons.isEmpty ? 'Dates agree' : reasons.join(' · ')}',
+      );
+    }
+    return (checked: receipts.length, rows: rows, matching: matching);
+  }
+
   /// Prepare the complete import before publishing a rule. No server writes
   /// are made until the user accepts the standard backup preview.
   Future<FolderPair> prepareExport(
@@ -542,6 +659,7 @@ class BackupController extends ChangeNotifier {
       final summary = [
         '${report.files} media files prepared locally',
         '${report.dates} dates restored · ${report.locations} locations restored',
+        '${report.datedToday} dated today before upload (including any export dates)',
         if (report.files > report.dates)
           '${report.files - report.dates} without a confirmed capture date use the export file date and may appear as recent',
         if (report.unmatched > 0)

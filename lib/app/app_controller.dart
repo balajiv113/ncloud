@@ -162,6 +162,8 @@ class AppController extends ChangeNotifier implements StatusSink {
     cache: cache,
     host: _BrowserHost(this),
     pathlessTimeline: pathlessTimeline,
+    importDates: (session, files) async =>
+        await activeBackup?.restoreImportDates(session, files) ?? files,
   );
   List<CloudFile> get items => _browser.items;
 

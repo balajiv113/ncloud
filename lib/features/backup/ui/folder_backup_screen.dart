@@ -182,6 +182,103 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     if (mounted) await run();
   });
 
+  Future<void> _checkDates(FolderPair pair) async {
+    final report = sync.checkImportDates(pair);
+    var query = '';
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * .72,
+            child: FutureBuilder(
+              future: report,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text(
+                      'Could not check dates. Check your connection and try again.',
+                    ),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final result = snapshot.data!;
+                return StatefulBuilder(
+                  builder: (_, update) {
+                    final visible = query.isEmpty
+                        ? result.rows
+                        : result.rows
+                              .followedBy(result.matching)
+                              .where(
+                                (row) => row
+                                    .split('\t')
+                                    .first
+                                    .toLowerCase()
+                                    .contains(query),
+                              )
+                              .toList();
+                    return Column(
+                      children: [
+                        ListTile(
+                          title: Text(
+                            '${formatCount(result.checked)} import records checked',
+                          ),
+                          subtitle: Text(
+                            result.checked == 0
+                                ? 'No uploaded files recorded yet.'
+                                : result.rows.isEmpty
+                                ? 'No date differences or files dated today found.'
+                                : '${formatCount(result.rows.length)} to review · Times shown as local dates. The Memories index may use a different date.',
+                          ),
+                        ),
+                        if (result.checked > 0)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: TextField(
+                              decoration: const InputDecoration(
+                                hintText: 'Search all uploaded filenames',
+                                prefixIcon: Icon(Icons.search),
+                              ),
+                              onChanged: (value) => update(
+                                () => query = value.trim().toLowerCase(),
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: query.isNotEmpty && visible.isEmpty
+                              ? const Center(
+                                  child: Text('No matching uploaded file'),
+                                )
+                              : ListView.builder(
+                                  itemCount: visible.length,
+                                  itemBuilder: (_, i) {
+                                    final parts = visible[i].split('\t');
+                                    return ListTile(
+                                      title: Text(parts.first),
+                                      subtitle: Text(parts.last),
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Shows what a backup would do. With [start], saying yes runs it.
   Future<void> _preview(FolderPair pair, {required bool start}) async {
     final go = await showModalBottomSheet<bool>(
@@ -480,11 +577,17 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   enabled: !sync.busy && !active,
                   onSelected: (choice) => switch (choice) {
                     'preview' => _preview(pair, start: false),
+                    'dates' => _checkDates(pair),
                     'remove' => _removeFromPhone(pair),
                     'delete' => _deleteRule(pair),
                     _ => _backUpAgain(pair),
                   },
                   itemBuilder: (_) => [
+                    if (pair.directDestination && PreparedImport.matches(pair))
+                      const PopupMenuItem(
+                        value: 'dates',
+                        child: Text('Check uploaded dates'),
+                      ),
                     const PopupMenuItem(
                       value: 'preview',
                       child: Text('Preview what will be backed up'),

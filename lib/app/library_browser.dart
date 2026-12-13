@@ -58,7 +58,9 @@ class LibraryBrowser {
     required this.cache,
     required this.host,
     required this.pathlessTimeline,
+    this.importDates,
   });
+  final Future<List<CloudFile>> Function(Account, List<CloudFile>)? importDates;
 
   final CloudBackend client;
   final LocalCache? cache;
@@ -131,6 +133,7 @@ class LibraryBrowser {
   final DayRequestQueue _dayRequests = DayRequestQueue();
   late final TimelineFetcher _fetcher = TimelineFetcher(
     client: client,
+    importDates: importDates,
     cache: cache,
     staleBefore: () => fileStore.staleBefore,
   );

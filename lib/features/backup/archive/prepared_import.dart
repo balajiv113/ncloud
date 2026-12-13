@@ -19,6 +19,7 @@ typedef ImportReport = ({
   int unmatched,
   int malformed,
   int reviewDates,
+  int datedToday,
 });
 
 /// The only files exposed to SyncEngine are the prepared originals and, for
@@ -155,6 +156,8 @@ class PreparedImport implements FolderAccess {
       }
       int files = 0, dates = 0, locations = 0, companions = 0, unmatched = 0;
       final reviewDates = <String>[];
+      final today = DateTime.now();
+      var datedToday = 0;
       final folder = Directory('$destination/files')..createSync();
       final watch = Stopwatch()..start();
       progress.send((0, media.length));
@@ -207,6 +210,12 @@ class PreparedImport implements FolderAccess {
           }
         }
         if (capture != null) dates++;
+        final local = date.toLocal();
+        if (local.year == today.year &&
+            local.month == today.month &&
+            local.day == today.day) {
+          datedToday++;
+        }
         // Keep this report outside files/ so it never enters the backup.
         if (capture == null || (cameraDate == null && data?.added == capture)) {
           final reason = capture != null
@@ -281,6 +290,7 @@ class PreparedImport implements FolderAccess {
       return (
         files: files,
         reviewDates: reviewDates.length,
+        datedToday: datedToday,
         dates: dates,
         locations: locations,
         companions: companions,
@@ -297,6 +307,16 @@ class PreparedImport implements FolderAccess {
   Future<List<String>> dateReview() async {
     final dir = await directory();
     return File('${dir.path}/date-review.txt').readAsLines();
+  }
+
+  Future<Map<String, String>> uncertainDates() async {
+    final dir = await directory();
+    final file = File('${dir.path}/date-review.txt');
+    if (!await file.exists()) return const {};
+    return {
+      for (final line in await file.readAsLines())
+        line.split('\t').first: line.split('\t').last,
+    };
   }
 
   static bool _identicalFiles(File a, File b) {

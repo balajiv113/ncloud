@@ -9,6 +9,7 @@ import 'package:ncloud/features/backup/archive/export_metadata.dart';
 import 'package:ncloud/features/backup/archive/media_tags.dart';
 import 'package:ncloud/features/backup/archive/prepared_import.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart';
+import 'package:ncloud/models.dart' show CloudFile;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../nextcloud_client_test.dart' show account;
@@ -97,6 +98,29 @@ void main() {
       expect(sync.error, isNull);
       expect(server.uploadLog.single.path, ['Photos', 'Vacation', 'photo.jpg']);
       expect(server.uploadLog.single.modified!.toUtc(), taken);
+      final stored = server.files.values.single;
+      final later = DateTime.utc(2026, 12, 13);
+      CloudFile conflict(String revision) => CloudFile(
+        path: server.uploadLog.single.path,
+        name: 'photo.jpg',
+        isDirectory: false,
+        modified: taken,
+        taken: later,
+        size: stored.size,
+        etag: revision,
+      );
+      final corrected = await sync.restoreImportDates(account, [
+        conflict(stored.etag),
+        conflict('replacement').atPath(['Elsewhere', 'photo.jpg']),
+      ]);
+      expect(corrected.first.timelineDate, taken);
+      expect(corrected.last.timelineDate, later);
+      expect(
+        (await sync.restoreImportDates(account, [
+          conflict('replacement'),
+        ])).single.timelineDate,
+        later,
+      );
       await sync.run((await sync.journal.pair(rule.id))!);
       expect(server.uploads, 1);
       expect(sync.progress.alreadyBackedUp, 1);

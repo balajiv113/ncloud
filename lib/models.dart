@@ -260,7 +260,7 @@ class CloudFile {
   CloudFile withCaptureDate(
     DateTime date,
     String? revision, {
-    required int day,
+    int? day,
     String? liveId,
   }) => CloudFile(
     path: path,

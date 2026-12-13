@@ -196,6 +196,103 @@ void main() {
       );
       await imports.load();
       try {
+        const pngName = 'IMG_20261213_120000.png';
+        final png = image.encodePng(image.Image(width: 8, height: 8));
+        final clock = DateTime.utc(2014, 2, 3, 12);
+        final dateJson = utf8.encode(
+          jsonEncode({
+            'photoTakenTime': {
+              'timestamp': '${clock.millisecondsSinceEpoch ~/ 1000}',
+            },
+          }),
+        );
+        final input = Archive()
+          ..addFile(ArchiveFile(pngName, png.length, png))
+          ..addFile(ArchiveFile('$pngName.json', dateJson.length, dateJson));
+        final export = File('${root.path}/dates.zip')
+          ..writeAsBytesSync(ZipEncoder().encode(input));
+        final dates = await imports.prepareExport(ExportKind.googlePhotos, [
+          export.path,
+        ], destination: disposable);
+        await imports.run(dates);
+        final records = (await client.searchPage(
+          account,
+          path: disposable,
+        )).files;
+        expect(records.single.modified, clock);
+        final checked = await imports.checkImportDates(dates);
+        expect(checked.checked, 1);
+        if (records.single.taken?.year == 2026) {
+          expect(
+            checked.rows.single,
+            contains('Nextcloud Photos date differs'),
+          );
+        }
+        expect(
+          (await imports.restoreImportDates(
+            account,
+            records,
+          )).single.timelineDate,
+          clock,
+        );
+        // The same name and image, exported today, with and without Google's
+        // supplemental record. Only the sidecar supplies a camera date.
+        const filename = '2013-01-01.jpg';
+        final untagged = image.encodeJpg(image.Image(width: 24, height: 20));
+        final original = DateTime.utc(2013, 1, 1, 12);
+        final now = DateTime.now().toUtc();
+        for (final hasSidecar in [true, false]) {
+          final destination = [...pair.remote, 'sidecar-$hasSidecar'];
+          await client.ensureFolder(account, destination);
+          final source = Archive()
+            ..addFile(
+              ArchiveFile(filename, untagged.length, untagged)
+                ..lastModTime = now.millisecondsSinceEpoch ~/ 1000,
+            );
+          if (hasSidecar) {
+            final info = utf8.encode(
+              jsonEncode({
+                'photoTakenTime': {
+                  'timestamp': '${original.millisecondsSinceEpoch ~/ 1000}',
+                },
+                'creationTime': {
+                  'timestamp': '${now.millisecondsSinceEpoch ~/ 1000}',
+                },
+              }),
+            );
+            source.addFile(
+              ArchiveFile(
+                '$filename.supplemental-metadata.json',
+                info.length,
+                info,
+              ),
+            );
+          }
+          final zip = File('${root.path}/sidecar-$hasSidecar.zip')
+            ..writeAsBytesSync(ZipEncoder().encode(source));
+          final rule = await imports.prepareExport(ExportKind.googlePhotos, [
+            zip.path,
+          ], destination: destination);
+          await imports.run(rule);
+          final file = (await client.searchPage(
+            account,
+            path: destination,
+          )).files.single;
+          final expected = hasSidecar ? original : now;
+          expect(
+            file.modified!.difference(expected).inSeconds.abs(),
+            lessThan(3),
+          );
+          expect(
+            file.timelineDate!.difference(expected).inSeconds.abs(),
+            lessThan(3),
+          );
+          final report = await imports.checkImportDates(rule);
+          expect(
+            (hasSidecar ? report.matching : report.rows).single,
+            contains(filename),
+          );
+        }
         for (final kind in ExportKind.values) {
           final name = '${pair.remote.single}-${kind.name}.jpg';
           // Both imports share a destination. Use different images so the

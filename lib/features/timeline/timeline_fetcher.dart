@@ -16,9 +16,11 @@ class TimelineFetcher {
     required this.client,
     required this.cache,
     required this.staleBefore,
+    this.importDates,
   });
 
   final CloudBackend client;
+  final Future<List<CloudFile>> Function(Account, List<CloudFile>)? importDates;
   final LocalCache? cache;
 
   /// Files cached before this moment must be fetched again.
@@ -70,7 +72,8 @@ class TimelineFetcher {
         'The server repeated a page. Pull to refresh your library.',
       );
     }
-    return FetchedPage(page.items!, nextCursor: page.nextCursor);
+    final items = await importDates?.call(session, page.items!) ?? page.items!;
+    return FetchedPage(items, nextCursor: page.nextCursor);
   }
 
   Future<List<CloudFile>?> _cached(
