@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ncloud/app/browse_target.dart';
 import 'package:ncloud/main.dart';
 
 import 'support/sample_library.dart';
@@ -58,22 +59,26 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    for (final (label, name) in [
-      ('Timeline', 'timeline'),
-      ('Albums', 'albums'),
-      ('Drive', 'drive'),
-    ]) {
-      await tester.tap(find.byTooltip(label));
+    Future<void> navigate(Destination destination) async {
+      await tester.tap(find.byKey(ValueKey('navigate-${destination.name}')));
       await tester.pumpAndSettle();
-      await capture(name);
-      if (label == 'Timeline') {
+    }
+
+    for (final destination in [
+      Destination.timeline,
+      Destination.albums,
+      Destination.explore,
+      Destination.drive,
+    ]) {
+      await navigate(destination);
+      await capture(destination.name);
+      if (destination == Destination.timeline) {
         await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
         await tester.pumpAndSettle();
         await capture('navigation-compact');
       }
     }
-    await tester.tap(find.byTooltip('Albums'));
-    await tester.pumpAndSettle();
+    await navigate(Destination.albums);
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await tester.pumpAndSettle();
