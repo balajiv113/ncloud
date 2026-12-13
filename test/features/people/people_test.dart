@@ -526,7 +526,7 @@ void main() {
             ),
           )
           ..account = account
-          ..target = const AlbumHomeTarget(explore: true)
+          ..target = const AlbumHomeTarget()
           ..timelineIndexAvailable = true
           ..people = [
             const RecognizedPerson(id: '12', name: 'Most', count: 30),
@@ -543,7 +543,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(find.text('People')).dy,
-      greaterThan(tester.getTopLeft(find.text('Photo map')).dy),
+      greaterThan(
+        tester.getTopLeft(find.byKey(const ValueKey('View all Albums'))).dy,
+      ),
     );
     expect(
       find.descendant(
@@ -568,7 +570,6 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('People · most photos first'), findsOneWidget);
-    expect(c.destination, Destination.explore);
     await tester.pumpWidget(const SizedBox.shrink());
     c.dispose();
   });

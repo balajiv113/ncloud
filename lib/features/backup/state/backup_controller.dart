@@ -94,6 +94,7 @@ class BackupController extends ChangeNotifier {
   int get transferred => progress.transferred;
   int get conflicts => progress.conflicts;
   bool _foreground = true;
+  FolderPair? _resumeOnReturn;
   SyncRunner? _runner;
   bool _lastRunStopped = false;
   bool _disposed = false;
@@ -370,17 +371,42 @@ class BackupController extends ChangeNotifier {
       _albumTimer?.cancel();
       _albumTimer = null;
       if (_runner?.backgroundRequested != true) {
+        if (_runner?.stopRequested == false && _batch == null) {
+          _resumeOnReturn = pairs
+              .where((pair) => pair.id == activeId)
+              .firstOrNull;
+        }
         _runner?.requestStop();
         _stopBatch = true;
       }
     } else {
-      unawaited(refreshResults());
+      unawaited(_resumeOrRefresh());
       if (ios) {
         _albumTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
           unawaited(checkAutomaticAlbums());
         });
         unawaited(checkAutomaticAlbums());
       }
+    }
+  }
+
+  /// A visible app may return before an in-flight check releases its lock.
+  /// Only continue the same rule, and never override an explicit pause.
+  Future<void> _resumeOrRefresh() async {
+    final interrupted = _resumeOnReturn;
+    if (interrupted == null) {
+      await refreshResults();
+      return;
+    }
+    await _running;
+    if (_disposed || !_foreground || _resumeOnReturn != interrupted) return;
+    _resumeOnReturn = null;
+    if (results[interrupted.id]?['status'] == 'paused' &&
+        interrupted.account == _accountKey &&
+        pairs.any(
+          (p) => p.id == interrupted.id && p.revision == interrupted.revision,
+        )) {
+      await run(interrupted);
     }
   }
 
@@ -453,7 +479,7 @@ class BackupController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
-    _runner?.requestStop();
+    requestPause();
     await _running;
   }
 
@@ -502,7 +528,10 @@ class BackupController extends ChangeNotifier {
     }
   }
 
-  void requestPause() => _runner?.requestStop();
+  void requestPause() {
+    _resumeOnReturn = null;
+    _runner?.requestStop();
+  }
 
   Future<void> pauseScheduled(FolderPair pair) async {
     await journal.writeState(pair.id, {'cancel': true});
@@ -751,6 +780,7 @@ class BackupController extends ChangeNotifier {
     if (_running != null || _disposed || !_foreground) return;
     final session = _signedInFor(pair.account);
     if (session == null) return;
+    _resumeOnReturn = null;
     final runner = _runner = SyncRunner(
       client: client,
       access: access,

@@ -46,7 +46,6 @@ class _AppShellState extends State<AppShell>
   static const _destinationOrder = [
     Destination.timeline,
     Destination.albums,
-    Destination.explore,
     Destination.drive,
   ];
   final _search = TextEditingController();
@@ -68,10 +67,7 @@ class _AppShellState extends State<AppShell>
   double _pinchStart = 0;
   int _prefetchBudget = 2;
   AppController get c => widget.controller;
-  bool get _album =>
-      c.destination == Destination.albums ||
-      c.destination == Destination.explore;
-  Destination _returnTo = Destination.albums;
+  bool get _album => c.destination == Destination.albums;
   bool get _drive => c.destination == Destination.drive;
   bool get _albumHome =>
       _album &&
@@ -105,7 +101,6 @@ class _AppShellState extends State<AppShell>
   void initState() {
     super.initState();
     _lastDestination = c.destination;
-    if (c.destination == Destination.explore) _returnTo = Destination.explore;
     _destinationAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
@@ -299,10 +294,6 @@ class _AppShellState extends State<AppShell>
 
   Future<void> _navigate(Destination destination) async {
     _activity();
-    if (destination == Destination.explore ||
-        destination == Destination.albums) {
-      _returnTo = destination;
-    }
     final previous = c.destination;
     if (previous != destination && _atNavigationRoot && _scroll.hasClients) {
       _destinationOffsets[previous] = _scroll.offset;
@@ -334,9 +325,9 @@ class _AppShellState extends State<AppShell>
     } else if ((_album && !_albumHome) ||
         c.destination == Destination.sharedFolder) {
       _resetView(keepAlbumSection: true);
-      c.select(_returnTo);
+      c.select(Destination.albums);
     } else if (_collection) {
-      _navigate(_returnTo);
+      _navigate(Destination.albums);
     } else {
       _resetView();
       c.goTo(c.directory.sublist(0, c.directory.length - 1));
@@ -448,8 +439,6 @@ class _AppShellState extends State<AppShell>
             ? (_albumHome
                   ? (_view.albumsExpanded
                         ? (_view.showPeople ? 'People' : 'Albums')
-                        : c.destination == Destination.explore
-                        ? 'Explore'
                         : 'Albums')
                   : c.directory.lastOrNull ?? 'Photos')
             : _drive
@@ -463,6 +452,7 @@ class _AppShellState extends State<AppShell>
         if (!didPop && !c.busy) _back();
       },
       child: Scaffold(
+        extendBody: true,
         body: SafeArea(
           bottom: false,
           child: GestureDetector(
@@ -694,8 +684,8 @@ class _AppShellState extends State<AppShell>
                                     ),
                                   ),
                                 ),
-                              SliverToBoxAdapter(
-                                child: SizedBox(height: _drive ? 88 : 24),
+                              const SliverToBoxAdapter(
+                                child: SizedBox(height: 130),
                               ),
                             ],
                           ),
@@ -735,9 +725,7 @@ class _AppShellState extends State<AppShell>
                 active: _drive
                     ? Destination.drive
                     : _album || _collection
-                    ? _albumHome
-                          ? c.destination
-                          : _returnTo
+                    ? Destination.albums
                     : Destination.timeline,
                 busy: c.busy,
                 onSelect: _navigate,
@@ -797,12 +785,6 @@ class _AppShellState extends State<AppShell>
     expandAlbums: () => _expandSection(),
     expandPeople: () => _expandSection(people: true),
     openMap: _openMap,
-    openVideos: () async {
-      await _navigate(Destination.timeline);
-      if (mounted && c.destination == Destination.timeline) {
-        setState(() => _view.filter = MediaFilter.videos);
-      }
-    },
     openCollection: _navigate,
     openTrash: _openTrash,
   );

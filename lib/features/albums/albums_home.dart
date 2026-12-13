@@ -19,7 +19,6 @@ class AlbumHomeActions {
     required this.expandAlbums,
     required this.expandPeople,
     required this.openMap,
-    required this.openVideos,
     required this.openCollection,
     required this.openTrash,
   });
@@ -29,7 +28,6 @@ class AlbumHomeActions {
   final VoidCallback expandAlbums;
   final VoidCallback expandPeople;
   final VoidCallback openMap;
-  final VoidCallback openVideos;
   final void Function(Destination destination) openCollection;
   final VoidCallback openTrash;
 }
@@ -542,48 +540,6 @@ class _AlbumSections {
 
   List<Widget> home({required bool showPeople}) {
     if (expanded && showPeople) return _peopleSlivers(expanded: true);
-    if (c.destination == Destination.explore) {
-      return [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.map_outlined),
-                    title: const Text('Photo map'),
-                    subtitle: const Text('Browse by location'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: actions.openMap,
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.favorite_border),
-                    title: const Text('Favorites'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => actions.openCollection(Destination.favorites),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.videocam_outlined),
-                    title: const Text('Videos'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: actions.openVideos,
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.offline_bolt_outlined),
-                    title: const Text('Offline files'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => actions.openCollection(Destination.offline),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (c.peopleAvailable != false || c.people.isNotEmpty)
-          ..._peopleSlivers(),
-      ];
-    }
     final errors = [?c.sharedAlbumError, ?c.nativeAlbumError];
     if (!expanded) {
       return [
@@ -611,6 +567,8 @@ class _AlbumSections {
             ),
           ),
         for (final error in errors) _errorCard(error),
+        if (c.peopleAvailable != false || c.people.isNotEmpty)
+          ..._peopleSlivers(),
       ];
     }
     return [

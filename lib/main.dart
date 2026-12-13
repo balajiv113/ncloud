@@ -41,7 +41,11 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     widget.controller.setBrowsingActive(state == AppLifecycleState.resumed);
-    widget.controller.setSyncForeground(state == AppLifecycleState.resumed);
+    // A permission sheet or notification shade takes focus without hiding
+    // the app. Only leaving the foreground should interrupt a transfer.
+    if (state != AppLifecycleState.inactive) {
+      widget.controller.setSyncForeground(state == AppLifecycleState.resumed);
+    }
   }
 
   @override

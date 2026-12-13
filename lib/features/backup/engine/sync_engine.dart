@@ -431,7 +431,7 @@ class SyncEngine {
       // waiting for the next file.
       await runConcurrently(todo, _limit.max + prefetch, worker.upload);
     } finally {
-      await worker.finish();
+      await worker.finish(todo);
     }
   }
 }
@@ -1011,30 +1011,21 @@ class _Uploader {
         return true;
       }
     }
-    // A same-size copy with no stored SHA-1 is downloaded to confirm it, the
-    // same-name copy first: it is the likeliest, and sending the bytes again
-    // costs more than one download. Only one is read per photo.
-    final sameSize =
-        [
-          for (final file in folder?.files ?? const <RemoteChecksum>[])
-            if (file.sha1 == null && file.size == size) file,
-        ]..sort(
-          (a, b) =>
-              (b.path.last == path.last ? 1 : 0) -
-              (a.path.last == path.last ? 1 : 0),
-        );
-    final candidates = twin != null
-        ? [twin]
-        : sameSize.take(_maxDownloadedTwins);
-    for (final candidate in candidates) {
+    // Verify at most one copy without a checksum, preferring the same name.
+    final candidate =
+        twin ??
+        (sameNamed != null && sameNamed.sha1 == null && sameNamed.size == size
+            ? sameNamed
+            : folder?.unhashedBySize[size]);
+    if (candidate != null) {
       final here = await _client.stat(session, candidate.path);
       if (here == null ||
           here.isDirectory ||
           here.size != size ||
           here.etag?.isNotEmpty != true) {
-        continue;
+        return false;
       }
-      if (!await _holds(here, candidate.path, fingerprint)) continue;
+      if (!await _holds(here, candidate.path, fingerprint)) return false;
       await _record(
         item,
         candidate.path.sublist(pair.cloudRoot.length),
@@ -1051,10 +1042,12 @@ class _Uploader {
 
   /// Settles the files already in the cloud before any upload starts, and
   /// returns them. A file is copied and hashed only when its folder holds a
-  /// file of the same size; the copy of a file that is still to upload is kept
-  /// for the upload.
+  /// file of the same size. Keep at most one wave of unmatched copies so a
+  /// large existing folder cannot fill temporary storage before uploads start.
   Future<Set<_Item>> settleExisting(List<_Item> items) async {
     final settled = <_Item>{};
+    var kept = 0;
+    var bytes = 0;
     for (final item in items) {
       engine.check(pair);
       try {
@@ -1063,8 +1056,21 @@ class _Uploader {
         rethrow;
       } on Object {
         // The upload reports a file it cannot read, as it always has.
-        continue;
+        await _release(item);
       }
+      if (item.staged != null) {
+        final size = item.entry.size;
+        if (kept >= limit.max + engine.prefetch ||
+            bytes + size > engine.stagedBudget) {
+          await _release(item);
+          item.checkedInCloud = false;
+        } else {
+          kept++;
+          bytes += size;
+        }
+      }
+      _progress.cloudChecked++;
+      engine._tick();
     }
     return settled;
   }
@@ -1075,7 +1081,7 @@ class _Uploader {
       ...pair.cloudRoot,
       ...item.path.sublist(0, item.path.length - 1),
     ]);
-    if (!(folder?.files.any((file) => file.size == size) ?? false)) {
+    if (folder == null || !folder.sizes.contains(size)) {
       return false;
     }
     final active = item.active ??= _progress.start(item.entry.name, size);
@@ -1092,15 +1098,15 @@ class _Uploader {
       ActiveFile.check,
       () => _fingerprintOf(copy),
     );
-    item.checkedInCloud = true;
     // A file moved or copied on the device is recognised first, so it moves
     // on the server rather than being recorded in its old place.
     if (await _reuseKnown(item, fingerprint, size) ||
         await _alreadyInCloud(item, fingerprint, size)) {
-      if (await copy.exists()) await copy.delete();
-      item.staged = null;
+      await _release(item);
       return true;
     }
+    item.checkedInCloud = true;
+    active.step = ActiveFile.queue;
     return false;
   }
 
@@ -1145,7 +1151,12 @@ class _Uploader {
       session,
       CloudFile(path: path, name: path.last, isDirectory: false),
     );
-    return await fingerprintOfStream(download.stream) == fingerprint;
+    // A server can send headers and then stop sending the file. Don't leave
+    // the entire existing-folder scan waiting indefinitely for the next byte.
+    return await fingerprintOfStream(
+          download.stream.timeout(const Duration(seconds: 45)),
+        ) ==
+        fingerprint;
   }
 
   List<String> _conflict(List<String> path) {
@@ -1227,9 +1238,15 @@ class _Uploader {
   }
 
   /// Saves what is left, whether the run finished or stopped.
-  Future<void> finish() async {
-    await _flush();
-    await _writing;
+  Future<void> finish(List<_Item> items) async {
+    try {
+      await _flush();
+    } finally {
+      // A stop during comparison can leave copies that never reached upload().
+      for (final item in items) {
+        if (item.active != null || item.staged != null) await _release(item);
+      }
+    }
   }
 }
 
@@ -1287,21 +1304,22 @@ class _Meter {
   }
 }
 
-/// A cloud folder's files, indexed by name and by stored SHA-1. A file with no
-/// stored SHA-1 is found by name only.
+/// Index once rather than rescanning a large cloud folder for every photo.
 class _Listing {
-  _Listing(this.files)
-    : byName = {for (final file in files) file.path.last: file},
-      bySha1 = {
-        for (final file in files)
-          if (file.sha1 != null) file.sha1!: file,
-      };
+  _Listing(List<RemoteChecksum> files) {
+    for (final file in files) {
+      byName[file.path.last] = file;
+      sizes.add(file.size);
+      if (file.sha1 case final checksum?) {
+        bySha1[checksum] = file;
+      } else {
+        unhashedBySize.putIfAbsent(file.size, () => file);
+      }
+    }
+  }
 
-  final List<RemoteChecksum> files;
-  final Map<String, RemoteChecksum> byName;
-  final Map<String, RemoteChecksum> bySha1;
+  final sizes = <int>{};
+  final unhashedBySize = <int, RemoteChecksum>{};
+  final byName = <String, RemoteChecksum>{};
+  final bySha1 = <String, RemoteChecksum>{};
 }
-
-/// How many same-size cloud files without a stored SHA-1 are downloaded to
-/// confirm one photo. One keeps the cost of a folder of look-alike photos low.
-const _maxDownloadedTwins = 1;

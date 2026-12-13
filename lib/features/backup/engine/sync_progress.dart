@@ -7,6 +7,7 @@ class SyncProgress {
 
   /// Files found on the device that the pair's rules allow.
   int found = 0;
+  int cloudChecked = 0;
 
   /// Files this run has to upload, and their size.
   int toUpload = 0;
@@ -165,7 +166,7 @@ class SyncProgress {
 
   void reset() {
     phase = '';
-    found = toUpload = bytesTotal = transferred = bytesDone = 0;
+    found = cloudChecked = toUpload = bytesTotal = transferred = bytesDone = 0;
     active.clear();
     alreadyBackedUp = recognised = moved = failed = blocked = conflicts = 0;
     _samples.clear();
@@ -176,6 +177,7 @@ class SyncProgress {
 
   Map<String, Object?> toJson() => {
     'found': found,
+    'cloudChecked': cloudChecked,
     'toUpload': toUpload,
     'bytesTotal': bytesTotal,
     'transferred': transferred,

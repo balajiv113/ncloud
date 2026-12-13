@@ -997,7 +997,7 @@ void main() {
   );
 
   test(
-    'backgrounding pauses between files, then manual run skips completed work',
+    'returning to the foreground resumes interrupted work without reuploading',
     () async {
       await device.put('one.txt', 'one');
       await device.put('two.txt', 'two');
@@ -1007,12 +1007,31 @@ void main() {
       expect(cloud.uploads, 1);
       expect(sync.phase, contains('Paused'));
       cloud.beforeUpload = null;
+      final resumed = Completer<void>();
+      sync.addRunEndedListener(resumed.complete);
       sync.setForeground(true);
-      await sync.run(value);
+      await resumed.future.timeout(const Duration(seconds: 5));
       expect(cloud.uploads, 2);
       expect(sync.error, isNull);
+      expect(sync.results[value.id]?['status'], 'success');
     },
   );
+
+  test('an explicit pause wins over a foreground transition', () async {
+    await device.put('one.txt', 'one');
+    await device.put('two.txt', 'two');
+    final value = await pair();
+    cloud.beforeUpload = () {
+      sync.setForeground(false);
+      sync.requestPause();
+      sync.setForeground(true);
+    };
+    await sync.run(value);
+    await sync.refreshResults();
+    expect(sync.activeId, isNull);
+    expect(sync.results[value.id]?['status'], 'paused');
+    expect(cloud.uploads, 1);
+  });
 
   test(
     'account changes cannot run another account pair or display its pairs',

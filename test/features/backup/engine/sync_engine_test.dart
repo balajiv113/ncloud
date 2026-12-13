@@ -181,6 +181,41 @@ void main() {
   });
 
   group('a file already on the server', () {
+    test(
+      'an interrupted existing-folder scan continues past seven files',
+      () async {
+        for (var i = 0; i < 16; i++) {
+          device.add('photo$i.jpg', bytes(i));
+          if (i.isEven) server.put('Backup/Camera/photo$i.jpg', bytes(i));
+        }
+        await expectLater(
+          SyncEngine(
+            client: server,
+            access: device,
+            journal: journal,
+            progress: progress,
+            check: (_) {
+              if (progress.cloudChecked == 7) throw SyncStopped();
+            },
+            onChanged: () {},
+            stagedBudget: 32,
+          ).run(account, pair()),
+          throwsA(isA<SyncStopped>()),
+        );
+        expect(progress.recognised, greaterThan(0));
+        expect(device.staging.listSync(), isEmpty);
+        expect(progress.active, isEmpty);
+        final confirmed = progress.recognised;
+        await run();
+        expect(progress.alreadyBackedUp, confirmed);
+        expect(progress.cloudChecked, 16 - confirmed);
+        expect(progress.recognised + confirmed, 8);
+        expect(progress.transferred, 8);
+        expect(server.files, hasLength(16));
+        expect(device.staging.listSync(), isEmpty);
+      },
+    );
+
     test('the same content is recognised, not uploaded twice', () async {
       device.add('a.jpg', bytes(5));
       server.put('Backup/Camera/a.jpg', bytes(5), sha1: sha1Of(bytes(5)));

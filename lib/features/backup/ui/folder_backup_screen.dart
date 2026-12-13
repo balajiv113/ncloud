@@ -289,6 +289,12 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ? BackupNumbers.fromProgress(sync.progress)
         : BackupNumbers.fromState(state);
     final schedule = pair.schedule;
+    final checking = sync.activeId == pair.id
+        ? sync.phase == 'Checking cloud copies'
+        : state?['phase'] == 'Checking cloud copies';
+    final checked = sync.activeId == pair.id
+        ? sync.progress.cloudChecked
+        : (state?['cloudChecked'] as int? ?? 0);
     final scheduleLabel = schedule == null
         ? 'Manual'
         : 'Daily, ${TimeOfDay(hour: schedule.hour, minute: schedule.minute).format(context)}';
@@ -353,7 +359,11 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    '$scheduleLabel · ${active ? 'Backing up' : pairStatus(sync, pair)}'
+                    '$scheduleLabel · ${active && checking
+                        ? 'Checking cloud copies · ${formatCount(checked)} of ${formatCount(numbers.toUpload)}'
+                        : active
+                        ? 'Backing up'
+                        : pairStatus(sync, pair)}'
                     '${schedule != null && sync.scheduler.notice != null ? ' · ${sync.scheduler.notice}' : ''}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

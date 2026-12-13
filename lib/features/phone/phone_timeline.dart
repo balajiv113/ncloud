@@ -81,12 +81,14 @@ class PhoneTimeline {
     ]);
   }
 
-  /// Browsing the cloud must never trigger a device permission prompt.
+  /// Whether the phone's photos may be read now: the user has not turned them
+  /// off, and the phone allows it. The first time, the user is asked.
   Future<bool> _allowed() async {
     switch (await _choices!.read()) {
       case PhoneChoice.hide:
-      case PhoneChoice.ask:
         return false;
+      case PhoneChoice.ask:
+        return setShown(true);
       case PhoneChoice.show:
         return await _source!.permission() != LibraryPermission.denied;
     }

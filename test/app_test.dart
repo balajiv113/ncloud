@@ -25,7 +25,32 @@ class MemoryStore implements SessionStore {
   Future<void> clear() async => value = null;
 }
 
+class _LifecycleController extends AppController {
+  _LifecycleController() : super(store: MemoryStore(), client: SampleLibrary());
+  final foreground = <bool>[];
+
+  @override
+  void setSyncForeground(bool active) => foreground.add(active);
+}
+
 void main() {
+  testWidgets('a temporary loss of focus does not pause backup', (
+    tester,
+  ) async {
+    final app = _LifecycleController();
+    await tester.pumpWidget(NcloudApp(controller: app));
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(app.foreground, isNot(contains(false)));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(app.foreground.last, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(app.foreground.last, isTrue);
+  });
+
   test('legacy sessions restore only the selected Nextcloud login', () async {
     final client = NextcloudClient();
     addTearDown(client.close);
@@ -208,7 +233,7 @@ void main() {
     tester,
   ) async {
     await pumpSampleLibrary(tester);
-    expect(find.byTooltip('Photos'), findsOneWidget);
+    expect(find.byTooltip('Timeline'), findsOneWidget);
     await tester.tap(find.byTooltip('Drive'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Search loaded items'));

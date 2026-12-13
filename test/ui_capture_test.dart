@@ -67,7 +67,6 @@ void main() {
     for (final destination in [
       Destination.timeline,
       Destination.albums,
-      Destination.explore,
       Destination.drive,
     ]) {
       await navigate(destination);

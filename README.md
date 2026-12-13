@@ -18,8 +18,6 @@ no account to create with us, and no telemetry.
   for past years (via the Memories app, when installed).
 - **Albums:** server albums, smart albums, and the photos on your phone that are
   not backed up yet.
-- **Explore:** jump to favorites, videos, the photo map, offline files and
-  people when available.
 - **Drive:** browse, upload, rename, move, copy, and delete files, with
   permissions respected from the server.
 - **Map:** photos with location data, using OpenStreetMap tiles on request.
@@ -52,14 +50,14 @@ original phone photos are unaffected.
 ## Back up your phone
 
 1. Open **Set up backup** on Photos or **Settings → Backup**, then tap **Add backup**.
-2. Choose the source and a destination folder on Nextcloud. Allow photo access
-   when choosing a photo source. Browsing your server does not require it.
+2. Choose the source and a destination folder on Nextcloud.
 3. Keep **Manual** or choose **Daily** where supported. Wi-Fi only is on by default.
 4. Tap **Save** to preview the first backup. Choose **Start backup** to start now
    or **Not now** to leave the saved rule and its schedule in place.
 
-Open the status row on Photos for progress, pause and retry controls. To also
-show local photos in the timeline, enable **Settings → Photos on this phone**.
+Open the status row on Photos for progress, pause and retry controls. After
+sign-in, allow photo access to see local photos alongside your library by
+default. You can turn this off in **Settings → Photos on this phone**.
 
 ## Build from source
 

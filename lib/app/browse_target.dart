@@ -4,15 +4,7 @@ import '../models.dart';
 /// The top-level places the library switches between. Albums also hosts the
 /// views opened from it; [sharedFolder] is an incoming shared folder opened
 /// from the Albums list.
-enum Destination {
-  timeline,
-  drive,
-  favorites,
-  albums,
-  sharedFolder,
-  offline,
-  explore,
-}
+enum Destination { timeline, drive, favorites, albums, sharedFolder, offline }
 
 /// What the library is showing: one value instead of a tab number plus the
 /// folder, album, person and map area that go with it.
@@ -73,15 +65,13 @@ final class OfflineTarget extends BrowseTarget {
 
 /// The Albums overview.
 final class AlbumHomeTarget extends BrowseTarget {
-  const AlbumHomeTarget({this.explore = false});
-  final bool explore;
+  const AlbumHomeTarget();
 
   @override
-  Destination get destination =>
-      explore ? Destination.explore : Destination.albums;
+  Destination get destination => Destination.albums;
 
   @override
-  String get cacheKey => explore ? 'explore' : 'albums';
+  String get cacheKey => 'albums';
 }
 
 final class DriveTarget extends BrowseTarget {
@@ -205,7 +195,6 @@ BrowseTarget rootTarget(Destination destination) => switch (destination) {
   Destination.drive => DriveTarget(const []),
   Destination.favorites => const FavoritesTarget(),
   Destination.albums => const AlbumHomeTarget(),
-  Destination.explore => const AlbumHomeTarget(explore: true),
   Destination.offline => const OfflineTarget(),
   Destination.sharedFolder => throw ArgumentError(
     'A shared folder needs a path; use SharedFolderTarget.',

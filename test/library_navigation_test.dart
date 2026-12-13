@@ -53,22 +53,19 @@ FadeTransition _fade(WidgetTester tester) => tester.widget<FadeTransition>(
 );
 
 void main() {
-  testWidgets('Explore opens Favorites and back returns to Explore', (
+  testWidgets('Albums opens Favorites and back returns to Albums', (
     tester,
   ) async {
     final controller = await _library(tester);
-    await tester.tap(find.byTooltip('Explore'));
+    expect(find.byTooltip('Explore'), findsNothing);
+    await tester.tap(find.byTooltip('Albums'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Favorites'));
     await tester.pumpAndSettle();
     expect(controller.destination, Destination.favorites);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(controller.destination, Destination.explore);
-    await tester.tap(find.text('Videos'));
-    await tester.pumpAndSettle();
-    expect(_title(tester), 'Videos');
-    expect(find.bySemanticsLabel('Alpine morning.jpg'), findsNothing);
+    expect(controller.destination, Destination.albums);
   });
 
   testWidgets('horizontal swipes follow dock order without wrapping', (
@@ -81,15 +78,10 @@ void main() {
     expect(controller.destination, Destination.albums);
     expect(_title(tester), 'Albums');
     await _swipe(tester, -140);
-    expect(controller.destination, Destination.explore);
-    expect(_title(tester), 'Explore');
-    await _swipe(tester, -140);
     expect(controller.destination, Destination.drive);
     expect(_title(tester), 'Drive');
     await _swipe(tester, -140);
     expect(controller.destination, Destination.drive);
-    await _swipe(tester, 140);
-    expect(controller.destination, Destination.explore);
     await _swipe(tester, 140);
     expect(controller.destination, Destination.albums);
     await _swipe(tester, 140);
@@ -112,7 +104,6 @@ void main() {
     final controller = await _library(tester);
     for (final (destination, title) in [
       (Destination.timeline, 'Photos'),
-      (Destination.explore, 'Explore'),
       (Destination.albums, 'Albums'),
       (Destination.drive, 'Drive'),
       (Destination.favorites, 'Favorites'),

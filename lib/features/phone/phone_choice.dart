@@ -4,7 +4,8 @@ import 'package:path_provider/path_provider.dart';
 
 /// Whether the phone's photos are shown in the Timeline.
 enum PhoneChoice {
-  /// No decision yet. Wait until the user opts in from Settings.
+  /// Not decided yet: the first time, the user is asked for access to the
+  /// phone's photos.
   ask,
   show,
   hide,

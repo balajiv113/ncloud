@@ -126,7 +126,7 @@ void main() {
   );
 
   testWidgets(
-    'all four destinations stay labeled while scrolling without moving content',
+    'floating dock stays compact while scrolling without moving content',
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);
       tester.view.devicePixelRatio = 1;
@@ -134,12 +134,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await pumpSampleLibrary(tester);
       final dock = find.byKey(const ValueKey('navigation-dock'));
-      final dockSize = tester.getSize(dock);
-      expect(dockSize.height, lessThanOrEqualTo(84));
+      expect(tester.getSize(dock).height, 60);
+      expect(tester.getSize(dock).width, lessThanOrEqualTo(268));
       for (final destination in [
         Destination.timeline,
         Destination.albums,
-        Destination.explore,
         Destination.drive,
       ]) {
         final size = tester.getSize(
@@ -150,7 +149,8 @@ void main() {
       }
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
       await tester.pumpAndSettle();
-      expect(tester.getSize(dock), dockSize);
+      expect(tester.getSize(dock).height, 60);
+      expect(tester.getSize(dock).width, lessThanOrEqualTo(268));
       final position = tester
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position;
@@ -163,8 +163,8 @@ void main() {
       );
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 180));
       await tester.pumpAndSettle();
-      expect(tester.getSize(dock), dockSize);
-      await tester.tap(find.byTooltip('Photos'));
+      expect(tester.getSize(dock).height, 60);
+      await tester.tap(find.byTooltip('Timeline'));
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Alpine morning.jpg'));
       await tester.pumpAndSettle();
@@ -474,7 +474,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await pumpSampleLibrary(tester);
-    for (final label in ['Albums', 'Explore', 'Drive', 'Photos']) {
+    for (final label in ['Albums', 'Drive', 'Timeline']) {
       await tester.tap(find.byTooltip(label));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: label);
