@@ -14,10 +14,12 @@ no account to create with us, and no telemetry.
 
 ## Features
 
-- **Timeline:** photos and videos by date, with fast scrubbing and memory cards
+- **Photos:** photos and videos by date, with fast scrubbing and memory cards
   for past years (via the Memories app, when installed).
 - **Albums:** server albums, smart albums, and the photos on your phone that are
   not backed up yet.
+- **Explore:** jump to favorites, videos, the photo map, offline files and
+  people when available.
 - **Drive:** browse, upload, rename, move, copy, and delete files, with
   permissions respected from the server.
 - **Map:** photos with location data, using OpenStreetMap tiles on request.
@@ -34,10 +36,30 @@ no account to create with us, and no telemetry.
 
 ## Sign in
 
+ncloud uses one Nextcloud account for browsing and backups. On upgrade, it
+restores the previously active Nextcloud login. If another provider was active,
+sign in to Nextcloud to continue. The app never picks a different saved account.
+
 1. Enter your server address, such as `https://cloud.example.com`.
 2. Approve access in your browser, or use **Use an app password instead** and
    create an app password in Nextcloud under Personal settings → Security.
    Do not enter your main password.
+
+To change servers, use **Settings → Sign out**. This clears local credentials,
+backup rules for the signed-in account and cached files. Server files and
+original phone photos are unaffected.
+
+## Back up your phone
+
+1. Open **Set up backup** on Photos or **Settings → Backup**, then tap **Add backup**.
+2. Choose the source and a destination folder on Nextcloud. Allow photo access
+   when choosing a photo source. Browsing your server does not require it.
+3. Keep **Manual** or choose **Daily** where supported. Wi-Fi only is on by default.
+4. Tap **Save** to preview the first backup. Choose **Start backup** to start now
+   or **Not now** to leave the saved rule and its schedule in place.
+
+Open the status row on Photos for progress, pause and retry controls. To also
+show local photos in the timeline, enable **Settings → Photos on this phone**.
 
 ## Build from source
 

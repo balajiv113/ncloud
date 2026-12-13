@@ -3,16 +3,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ncloud/app/app_controller.dart';
 import 'package:ncloud/app/device_services.dart';
-import 'package:ncloud/features/account/account_registry.dart';
-import 'package:ncloud/models.dart';
 import 'package:ncloud/providers/nextcloud/nextcloud_client.dart';
 
+import '../app_test.dart' show MemoryStore;
 import '../nextcloud_client_test.dart' as fixtures;
-
-class _Store extends MemoryAccountStore implements SessionStore {
-  @override
-  Future<void> clear() async => value = null;
-}
 
 NextcloudClient _offline() => NextcloudClient(
   transport: MockClient((request) async => http.Response('', 500)),
@@ -23,16 +17,15 @@ void main() {
     final services = DeviceServices(
       client: _offline(),
       activeAccount: () => fixtures.account,
-      signedInAccounts: () => const <Account>[],
     );
     addTearDown(services.dispose);
     final first = AppController(
-      store: _Store(),
+      store: MemoryStore(),
       client: _offline(),
       services: services,
     );
     final second = AppController(
-      store: _Store(),
+      store: MemoryStore(),
       client: _offline(),
       services: services,
     );
@@ -47,7 +40,6 @@ void main() {
     final services = DeviceServices(
       client: _offline(),
       activeAccount: () => fixtures.account,
-      signedInAccounts: () => const <Account>[],
     );
     addTearDown(services.dispose);
     var changes = 0;
@@ -60,11 +52,10 @@ void main() {
     final services = DeviceServices(
       client: _offline(),
       activeAccount: () => fixtures.account,
-      signedInAccounts: () => const <Account>[],
     );
     addTearDown(services.dispose);
     final first = AppController(
-      store: _Store(),
+      store: MemoryStore(),
       client: _offline(),
       services: services,
     );
@@ -75,7 +66,7 @@ void main() {
   });
 
   test('a controller without services owns its own', () {
-    final controller = AppController(store: _Store(), client: _offline());
+    final controller = AppController(store: MemoryStore(), client: _offline());
     addTearDown(controller.dispose);
     expect(controller.backup, isNotNull);
     expect(identical(controller.backup, controller.backup), isTrue);

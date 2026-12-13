@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ncloud/app/app_controller.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart';
 import 'package:ncloud/features/backup/ui/backup_setup_screen.dart';
+import 'package:ncloud/features/backup/ui/backup_shortcut.dart';
+import 'package:ncloud/features/backup/engine/backup_preview.dart';
 import 'package:ncloud/features/backup/ui/folder_backup_screen.dart';
 import 'package:ncloud/features/backup/model/sync_rules.dart';
 import 'package:ncloud/features/backup/model/backup_schedule.dart';
@@ -51,6 +53,17 @@ class MemoryBackupController extends BackupController {
       );
   int singleRuns = 0, batchRuns = 0;
   bool failSchedule = false;
+  @override
+  bool get loaded => true;
+  @override
+  Future<BackupPreview> preview(FolderPair pair) async => const BackupPreview(
+    found: 2,
+    alreadyBackedUp: 1,
+    toUpload: 1,
+    bytes: 2048,
+    blocked: 0,
+    folders: [],
+  );
   @override
   Future<void> load() async {}
   @override
@@ -135,6 +148,36 @@ void main() {
 
   tearDown(() => app.dispose());
 
+  testWidgets(
+    'Photos shortcut leads through setup and preview before uploading',
+    (tester) async {
+      setup();
+      app.offerBackup = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: BackupShortcut(controller: app)),
+        ),
+      );
+      for (final label in [
+        'Set up backup',
+        'Add backup',
+        'What to back up',
+        'Cloud destination',
+        'Use this folder',
+        'Save',
+      ]) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(sync.singleRuns, 0);
+      expect(find.text('1 already backed up'), findsOneWidget);
+      await tester.tap(find.text('Start backup'));
+      await tester.pumpAndSettle();
+      expect(sync.singleRuns, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('compact cards expose individual and all backup actions', (
     tester,
   ) async {
@@ -176,6 +219,8 @@ void main() {
     await tester.tap(find.byTooltip('Edit Documents'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('What to back up'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced settings'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), '*.jpg, *.mp4');
     await tester.enterText(find.byType(TextField).at(1), '*.tmp');

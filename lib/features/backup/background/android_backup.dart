@@ -28,10 +28,8 @@ void backupDispatcher() {
       if (task == iosAlbumTask) {
         final journal = SyncJournal();
         final client = createCloudBackend();
-        Future<Account?> readAccount() async {
-          final value = await SecureSessionStore().read();
-          return value == null ? null : client.restoreAccount(value);
-        }
+        Future<Account?> readAccount() =>
+            SecureSessionStore().readSession(client);
 
         final scheduler = IosAlbumScheduler(
           journal: journal,
@@ -73,10 +71,7 @@ void backupDispatcher() {
         prepareExecution: () => NativeFolderAccess().requireWorkerNotification(
           AndroidBackupScheduler.notificationId(data!['pairId'] as String),
         ),
-        readAccount: () async {
-          final value = await SecureSessionStore().read();
-          return value == null ? null : client.restoreAccount(value);
-        },
+        readAccount: () => SecureSessionStore().readSession(client),
       );
       try {
         return await runner!.run(

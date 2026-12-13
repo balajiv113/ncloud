@@ -1,15 +1,50 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'account_registry.dart';
+import '../../core/cloud/cloud_backend.dart';
+import '../../models.dart';
 
-/// The saved accounts. The value holds the account registry, and data saved by
-/// the single-account app is read as one account.
-abstract interface class SessionStore implements AccountStore {
-  @override
+/// One provider-encoded login, shared with background workers.
+abstract interface class SessionStore {
   Future<String?> read();
-  @override
   Future<void> write(String value);
   Future<void> clear();
+}
+
+extension SavedSession on SessionStore {
+  Future<Account?> readSession(CloudBackend client) async {
+    final raw = await read();
+    if (raw == null || raw.trim().isEmpty) return null;
+    final saved = jsonDecode(raw);
+    if (saved is! Map) throw const FormatException('Invalid saved session.');
+    Account decode(String value) {
+      try {
+        return client.restoreAccount(value);
+      } on TypeError {
+        // Missing or wrongly typed fields in an older saved record.
+        throw const FormatException('Invalid saved account.');
+      }
+    }
+
+    if (!saved.containsKey('accounts')) return decode(raw);
+
+    // Older builds stored a registry. Never switch to a different account
+    // when the selected provider is unavailable, even in a background job.
+    final active = saved['active'];
+    final entries = saved['accounts'];
+    if (entries is! List || active is! String) return null;
+    for (final value in entries.whereType<String>()) {
+      try {
+        final account = decode(value);
+        if (account.storageKey == active) return account;
+      } on FormatException {
+        // Other providers have their own account formats.
+        continue;
+      }
+    }
+    return null;
+  }
 }
 
 class SecureSessionStore implements SessionStore {

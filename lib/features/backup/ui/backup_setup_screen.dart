@@ -281,7 +281,13 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       replacing: _pair,
       schedule: schedule,
     );
-    if (mounted) Navigator.pop(context);
+    // A newly saved rule is appended by add(). Preview it before the first run.
+    if (mounted) {
+      Navigator.pop(
+        context,
+        widget.pair == null && sync.pairs.isNotEmpty ? sync.pairs.last : null,
+      );
+    }
   });
 
   @override
@@ -383,34 +389,13 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                   }
                 }),
         ),
-        if (_showPatterns) ...[
-          const SizedBox(height: 16),
-          TextField(
-            controller: _include,
-            enabled: !_busy,
-            decoration: const InputDecoration(
-              labelText: 'Include patterns',
-              hintText: '*.jpg, *.mp4',
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _exclude,
-            enabled: !_busy,
-            decoration: const InputDecoration(
-              labelText: 'Exclude patterns',
-              hintText: 'Screenshots/**, *.tmp',
-            ),
-          ),
-        ],
+        const Divider(height: 24),
         if (sync.scheduler.supported) ...[
           const SizedBox(height: 20),
           DropdownButtonFormField<bool>(
             initialValue: _daily,
-            decoration: InputDecoration(
-              labelText: 'Schedule',
-              suffixText: sync.scheduler.notice ?? 'Best effort',
-            ),
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Schedule'),
             items: const [
               DropdownMenuItem(value: false, child: Text('Manual')),
               DropdownMenuItem(value: true, child: Text('Daily')),
@@ -419,6 +404,15 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 ? null
                 : (value) => setState(() => _daily = value!),
           ),
+          if (_daily)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                sync.scheduler.notice ??
+                    'Your phone may delay the backup to save battery.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           if (_daily && sync.android)
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -459,17 +453,46 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               ? null
               : (value) => setState(() => _wifiOnly = value),
         ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Trust matching name, size and date'),
-          subtitle: const Text(
-            'Treats a cloud file with the same name, size and capture time as the '
-            'same photo, without reading it. Off unless you choose it.',
-          ),
-          value: _trustNameSize,
-          onChanged: _busy
-              ? null
-              : (value) => setState(() => _trustNameSize = value),
+        ExpansionTile(
+          title: const Text('Advanced settings'),
+          tilePadding: EdgeInsets.zero,
+          initiallyExpanded:
+              _trustNameSize ||
+              _include.text.isNotEmpty ||
+              _exclude.text.isNotEmpty,
+          children: [
+            if (_showPatterns) ...[
+              TextField(
+                controller: _include,
+                enabled: !_busy,
+                decoration: const InputDecoration(
+                  labelText: 'Include patterns',
+                  hintText: '*.jpg, *.mp4',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _exclude,
+                enabled: !_busy,
+                decoration: const InputDecoration(
+                  labelText: 'Exclude patterns',
+                  hintText: 'Screenshots/**, *.tmp',
+                ),
+              ),
+            ],
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Trust matching name, size and date'),
+              subtitle: const Text(
+                'Treats a cloud file with the same name, size and capture time as the '
+                'same photo, without reading it. Off unless you choose it.',
+              ),
+              value: _trustNameSize,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _trustNameSize = value),
+            ),
+          ],
         ),
         if (_pair case final pair?)
           TextButton(

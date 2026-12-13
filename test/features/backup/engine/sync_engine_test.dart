@@ -256,6 +256,32 @@ void main() {
     );
 
     test(
+      'cloud matches and uploads count exactly once throughout a run',
+      () async {
+        device.add('existing.jpg', bytes(5));
+        device.add('new.jpg', bytes(6));
+        server.put('Backup/Camera/existing.jpg', bytes(5));
+        final fractions = <double>[];
+        var clock = DateTime(2025);
+        await SyncEngine(
+          client: server,
+          access: device,
+          journal: journal,
+          progress: progress,
+          check: (_) {},
+          onChanged: () => fractions.add(progress.fraction ?? 0),
+          clock: () => clock = clock.add(const Duration(seconds: 1)),
+        ).run(account, pair(concurrency: 1));
+        expect(progress.active, isEmpty);
+        expect(progress.toUpload, 2);
+        expect(progress.settled, 2);
+        expect(progress.bytesDone, progress.bytesTotal);
+        expect(fractions, orderedEquals([...fractions]..sort()));
+        expect(progress.fraction, 1);
+      },
+    );
+
+    test(
       'a same-name copy with no stored checksum is not sent again',
       () async {
         device.add('a.jpg', bytes(5));
@@ -794,7 +820,18 @@ void main() {
             throw const CloudException('Upload timed out.', retryable: true);
           }
         };
-        await run(concurrency: 1);
+        final duringRetry = <double?>[];
+        await SyncEngine(
+          client: server,
+          access: device,
+          journal: journal,
+          progress: progress,
+          check: (_) {},
+          onChanged: () {},
+          pause: (_) async => duringRetry.add(progress.fraction),
+        ).run(account, pair());
+        expect(duringRetry, isNotEmpty);
+        expect(duringRetry, everyElement(closeTo(0.2, 0.001)));
         expect(server.files, hasLength(1));
         expect(tries, 3);
         // Taken off the phone once, not once per try.

@@ -30,7 +30,6 @@ import '../core/cached_resource.dart';
 import '../core/thumbnails/thumbnail_prefetcher.dart';
 import '../core/thumbnails/thumbnail_repository.dart';
 import '../core/cloud/cloud_backend.dart';
-import '../features/account/account_registry.dart';
 import '../features/account/session_store.dart';
 export '../features/account/session_store.dart';
 export '../core/thumbnails/preview_batcher.dart' show PreviewCancelled;
@@ -53,7 +52,6 @@ class AppController extends ChangeNotifier implements StatusSink {
         DeviceServices(
           client: client,
           activeAccount: () => account,
-          signedInAccounts: () => _accounts.accounts,
           backup: backupController,
           phone: phoneTimeline,
         );
@@ -74,16 +72,12 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   final SessionStore store;
 
-  late final AccountRegistry _accounts = AccountRegistry(
-    backend: client,
-    store: store,
-  );
   final CloudBackend client;
 
   /// Optional persistent cache; tests run purely in memory without it.
   final LocalCache? cache;
 
-  /// The device's services, shared by every account's controller when given.
+  /// The device's photo library and backup engine.
   late final DeviceServices _services;
   late final bool _ownsServices;
   final List<void Function()> _serviceSubscriptions = [];
@@ -411,16 +405,14 @@ class AppController extends ChangeNotifier implements StatusSink {
   final Map<String, Future<CloudFile?>> _covers = {};
 
   bool get connected => account != null;
+  bool offerBackup = false;
+  void dismissBackupOffer() {
+    if (!offerBackup) return;
+    offerBackup = false;
+    notifyListeners();
+  }
+
   bool get canCancelLogin => _session.canCancel;
-
-  /// Every account signed in on this device, not only the one shown.
-  List<Account> get savedAccounts => _accounts.accounts;
-
-  /// The accounts saved on this device, and which one is active.
-  AccountRegistry get accountRegistry => _accounts;
-
-  /// The device's shared services, which other accounts' controllers use too.
-  DeviceServices get deviceServices => _services;
 
   Future<void> initialize() async {
     final restored = await _session.restore();
@@ -428,7 +420,6 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (restored.account != null) account = restored.account;
     if (!connected) starting = false;
     notifyListeners();
-    if (!connected) unawaited(refreshPhone(force: true));
     if (connected) {
       setSyncForeground(true);
       unawaited(refreshPhone(force: true));
@@ -455,10 +446,6 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> passwordLogin(String server, String user, String password) =>
       _session.passwordLogin(server, user, password);
 
-  /// Signs in to an Immich server with an API key.
-  Future<void> immichLogin(String server, String apiKey) =>
-      _session.immichLogin(server, apiKey);
-
   Future<void> browserLogin(
     String server,
     Future<bool> Function(Uri) openBrowser,
@@ -468,21 +455,11 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Saves a newly accepted account and prepares its library.
   Future<void> _signedIn(Account result) async {
-    await _accounts.add(result);
-    await _activate(result);
-  }
-
-  /// Makes a saved account the one the app shows and backs up.
-  Future<void> useAccount(Account next) async {
-    if (account?.storageKey == next.storageKey) return;
-    await _activate(next);
-  }
-
-  Future<void> _activate(Account next) async {
-    if (account != null) await backup.disconnect();
-    await _accounts.setActive(next.storageKey);
-    account = next;
+    await store.write(result.encode());
+    account = result;
+    offerBackup = true;
     setSyncForeground(true);
+    unawaited(refreshPhone(force: true));
     target = const TimelineTarget();
     final preparation = warmUp.prepare();
     unawaited(_albums.load());
@@ -494,7 +471,6 @@ class AppController extends ChangeNotifier implements StatusSink {
   late final AccountSession _session = AccountSession(
     client: client,
     store: store,
-    registry: _accounts,
     status: this,
     disposed: () => _disposed,
     active: () => _browsingActive,
@@ -553,28 +529,6 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (failure != null) throw failure!;
   }
 
-  /// Removes one saved account. If it was the active one, the next saved
-  /// account becomes active; when none remain, the app signs out completely.
-  Future<void> removeAccount(Account target) async {
-    if (busy || _session.saving) return;
-    final wasActive = account?.storageKey == target.storageKey;
-    if (!wasActive) {
-      await _accounts.remove(target.storageKey);
-      notifyListeners();
-      return;
-    }
-    if (_accounts.accounts.length <= 1) {
-      await _accounts.remove(target.storageKey);
-      await signOut();
-      return;
-    }
-    await backup.disconnect();
-    await _accounts.remove(target.storageKey);
-    final next = _accounts.accounts.first;
-    await _activate(next);
-    notifyListeners();
-  }
-
   Future<void> signOut() async {
     if (busy || _session.saving) return;
     busy = true;
@@ -587,11 +541,16 @@ class AppController extends ChangeNotifier implements StatusSink {
       _covers.clear();
       warmUp.cancel();
       account = null;
+      offerBackup = false;
       Diagnostics.session.clear();
       _browser.reset();
       _albums.reset();
       _shared.reset();
       _people.reset();
+      _serverSearchRun++;
+      serverSearchResults = const [];
+      serverSearchError = null;
+      serverSearching = false;
       notice = null;
     } catch (e) {
       error =
@@ -719,7 +678,7 @@ class AppController extends ChangeNotifier implements StatusSink {
     if (account case final session?) {
       final updated = session.withPhotoRoot(path);
       try {
-        await _accounts.add(updated);
+        await store.write(updated.encode());
       } catch (e) {
         error = 'Could not save your photo source. ${errorMessage(e)}';
         notifyListeners();

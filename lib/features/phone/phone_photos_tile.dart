@@ -44,10 +44,7 @@ class _PhonePhotosTileState extends State<PhonePhotosTile> {
   Widget build(BuildContext context) => SwitchListTile(
     secondary: const Icon(Icons.phone_android_outlined),
     title: const Text('Photos on this phone'),
-    subtitle: const Text(
-      'Show photos that are not backed up in the Timeline, marked as waiting, '
-      'left out or failed.',
-    ),
+    subtitle: const Text('Show local photos that haven’t been backed up.'),
     value: _shown,
     onChanged: _change,
   );

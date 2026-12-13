@@ -121,7 +121,6 @@ class _TimelineViewState extends State<TimelineView> {
         if (hasGrid)
           TimelineSlivers(
             controller: c,
-            ownerOf: scope.ownerOf,
             sections: derived.sections,
             media: derived.media,
             density: view.density,

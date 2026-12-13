@@ -215,7 +215,23 @@ class ActiveFile {
 
   /// Bytes copied off the phone so far, and bytes sent to the server so far.
   int copied = 0;
-  int sent = 0;
+  int _sent = 0;
+  int get sent => _sent;
+  set sent(int value) {
+    // A server can request smaller pieces halfway through a transfer.
+    if (value < _sent) _previous = fraction;
+    _sent = value;
+  }
+
+  // Keep the bar steady while a retry catches up. The byte counter and
+  // speed still use the current attempt, and only a receipt credits bytesDone.
+  double _previous = 0;
+
+  void waitForRetry() {
+    _previous = fraction;
+    step = wait;
+    _sent = 0;
+  }
 
   /// How much of this file's work is done, from 0 to 1. The copy is a fifth,
   /// because the fingerprint is taken in the same pass and the upload is what
@@ -230,6 +246,9 @@ class ActiveFile {
     final uploadPart = step == upload && size > 0
         ? (sent / size).clamp(0.0, 1.0)
         : 0.0;
-    return copyShare * copyPart + (1 - copyShare) * uploadPart;
+    final current = copyShare * copyPart + (1 - copyShare) * uploadPart;
+    // Sending the last byte can still lead to a retry. Reserve completion
+    // for the server's confirmation rather than pinning the bar at 100%.
+    return current.clamp(_previous, 0.99);
   }
 }

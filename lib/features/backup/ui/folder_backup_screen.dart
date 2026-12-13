@@ -87,12 +87,17 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     }
   }
 
-  Future<void> _edit([FolderPair? pair]) => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (_) =>
-          BackupSetupScreen(controller: widget.controller, pair: pair),
-    ),
-  );
+  Future<void> _edit([FolderPair? pair]) async {
+    final created = await Navigator.of(context).push<FolderPair>(
+      MaterialPageRoute(
+        builder: (_) =>
+            BackupSetupScreen(controller: widget.controller, pair: pair),
+      ),
+    );
+    if (mounted && created != null && !sync.busy) {
+      await _preview(created, start: true);
+    }
+  }
 
   /// The first backup shows what it is about to do and waits for a yes; later
   /// ones simply run.
@@ -189,7 +194,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     listenable: sync,
     builder: (context, _) => Scaffold(
       appBar: AppBar(
-        title: const Text('Folder backup'),
+        title: const Text('Backup'),
         actions: [
           IconButton(
             tooltip: 'Import a Takeout export',
@@ -222,7 +227,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               child: const Text('Retry'),
             ),
           ],
-          if (sync.pairs.isNotEmpty) ...[
+          if (sync.pairs.length > 1) ...[
             FilledButton(
               onPressed: _loading
                   ? null
@@ -232,12 +237,41 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             const SizedBox(height: 12),
           ],
           for (final pair in sync.pairs) _card(pair),
-          if (!_loading && sync.pairs.isEmpty)
-            Center(
-              child: TextButton.icon(
-                onPressed: sync.error == null ? () => _edit() : null,
-                icon: const Icon(Icons.add),
-                label: const Text('Add backup'),
+          if (!_loading && sync.pairs.isEmpty && sync.error == null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 52),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.cloud_upload_outlined,
+                    size: 62,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(height: 24),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Back up to Nextcloud',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    sync.ios
+                        ? 'Choose a Photos album and where to save it. Originals stay on your phone.'
+                        : 'Choose photos or a folder and where to save them. Originals stay on your device.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: () => _edit(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add backup'),
+                  ),
+                ],
               ),
             ),
         ],
@@ -270,9 +304,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 Expanded(
                   child: Text(
                     pair.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -313,15 +347,13 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             ),
             Text(
               '${pair.folder.name} → /${pair.cloudRoot.join('/')}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    '$scheduleLabel · ${pairStatus(sync, pair)}'
+                    '$scheduleLabel · ${active ? 'Backing up' : pairStatus(sync, pair)}'
                     '${schedule != null && sync.scheduler.notice != null ? ' · ${sync.scheduler.notice}' : ''}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -374,16 +406,17 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
   List<Widget> _progress(BackupNumbers numbers) => [
     Padding(
       padding: const EdgeInsets.only(right: 8, bottom: 2),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 12,
         children: [
-          Expanded(
-            child: Text(
-              [
-                numbers.progressLine ?? sync.phase,
-                ?numbers.percent,
-              ].join(' · '),
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
+          Text(
+            [
+              numbers.progressLine ??
+                  (sync.phase.isEmpty ? 'Backing up' : sync.phase),
+              ?numbers.percent,
+            ].join(' · '),
+            style: Theme.of(context).textTheme.titleMedium,
           ),
           if (numbers.remaining case final left?)
             Text(
@@ -395,7 +428,12 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     ),
     Padding(
       padding: const EdgeInsets.only(right: 8, bottom: 6),
-      child: LinearProgressIndicator(value: numbers.fraction),
+      child: LinearProgressIndicator(
+        value: numbers.fraction,
+        minHeight: 8,
+        borderRadius: BorderRadius.circular(8),
+        semanticsLabel: 'Overall backup progress',
+      ),
     ),
     if (numbers.sizeLine case final line?)
       Padding(
@@ -420,14 +458,13 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 2),
-            LinearProgressIndicator(value: row.fraction, minHeight: 3),
-            const SizedBox(height: 2),
-            Text(
-              row.detail,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall,
+            LinearProgressIndicator(
+              value: row.fraction,
+              minHeight: 3,
+              semanticsLabel: row.name,
             ),
+            const SizedBox(height: 2),
+            Text(row.detail, style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
       ),
@@ -466,7 +503,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
           style: TextButton.styleFrom(
             foregroundColor: Theme.of(context).colorScheme.error,
             padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 32),
+            minimumSize: const Size(48, 48),
           ),
           onPressed: () => showModalBottomSheet<void>(
             context: context,

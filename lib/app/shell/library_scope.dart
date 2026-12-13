@@ -17,14 +17,9 @@ class LibraryScope {
     required this.wantDays,
     required this.reset,
     required this.selectSubfolder,
-    this.ownerOf,
   });
 
   final AppController controller;
-
-  /// The controller of the account that owns a file, when several accounts are
-  /// shown. Null means [controller] owns everything.
-  final AppController Function(CloudFile file)? ownerOf;
 
   final LibraryViewState view;
 
@@ -66,8 +61,6 @@ class LibraryScope {
         ? 'No photos with saved coordinates in this area. Try a wider map view.'
         : view.query.isNotEmpty || view.filter != MediaFilter.all
         ? 'Try another search or view option.'
-        : c.connected
-        ? 'Your photos will appear here as they are added.'
-        : 'Your phone photos appear here. Add an account to back them up.';
+        : 'Your photos will appear here as they are added.';
   }
 }

@@ -1,5 +1,10 @@
 # ncloud refactor plan
 
+> **Historical plan.** The current app uses a single Nextcloud session for
+> startup, browsing and backup. The multi-account screens, combined timeline
+> and signed-out phone library described below have been retired. Provider
+> implementations remain separate from the app.
+
 Google Drive and Google Photos are out of scope (removed at the user's request).
 
 ## Status
@@ -90,4 +95,3 @@ Limits that remain:
   keychain), so a reinstall does not give a clean first run. Remove accounts in
   the app to start clean.
 - Not verified on Android for these steps.
-

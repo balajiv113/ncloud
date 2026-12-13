@@ -26,6 +26,33 @@ class MemoryStore implements SessionStore {
 }
 
 void main() {
+  test('legacy sessions restore only the selected Nextcloud login', () async {
+    final client = NextcloudClient();
+    addTearDown(client.close);
+    final store = MemoryStore();
+    final selected = account.withPhotoRoot(['Camera']);
+    final other = jsonEncode({
+      ...jsonDecode(account.encode()) as Map,
+      'userId': 'other',
+    });
+    for (final key in [selected.storageKey, 'unsupported', null]) {
+      store.value = jsonEncode({
+        'active': key,
+        'accounts': [
+          other,
+          jsonEncode({'provider': 'nextcloud'}),
+          jsonEncode({'provider': 'immich'}),
+          selected.encode(),
+        ],
+      });
+      final restored = await store.readSession(client);
+      expect(
+        restored?.encode(),
+        key == selected.storageKey ? selected.encode() : null,
+      );
+    }
+  });
+
   testWidgets('Nextcloud blue theme stays readable in light and dark modes', (
     tester,
   ) async {
@@ -38,6 +65,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Sign in to Nextcloud'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsNothing);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     for (final brightness in Brightness.values) {
       tester.platformDispatcher.platformBrightnessTestValue = brightness;
@@ -98,7 +127,7 @@ void main() {
       expect((controller.account! as NextcloudAccount).userId, 'alice');
       expect(controller.signingIn, isFalse);
       expect(controller.error, isNull);
-      expect(store.value, isNotNull);
+      expect(store.value, controller.account!.encode());
       final restored = AppController(store: store, client: client());
       addTearDown(restored.dispose);
       await restored.initialize();
@@ -131,7 +160,7 @@ void main() {
     expect(controller.items.first.favorite, !original.favorite);
   });
 
-  testWidgets('signing out clears the account and keeps the phone photos', (
+  testWidgets('signing out clears the account and returns to Nextcloud login', (
     tester,
   ) async {
     final directory = (await tester.runAsync(
@@ -159,9 +188,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView), const Offset(0, -600));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Disconnect account'));
+    await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Disconnect'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await tester.runAsync(() async {
       for (var i = 0; i < 300 && c.connected; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -170,8 +199,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.connected, isFalse);
     expect(store.value, isNull);
-    expect(find.text('Connect server'), findsNothing);
-    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.text('Connect server'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -179,7 +208,7 @@ void main() {
     tester,
   ) async {
     await pumpSampleLibrary(tester);
-    expect(find.byTooltip('Timeline'), findsOneWidget);
+    expect(find.byTooltip('Photos'), findsOneWidget);
     await tester.tap(find.byTooltip('Drive'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Search loaded items'));

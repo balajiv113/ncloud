@@ -19,6 +19,7 @@ class AlbumHomeActions {
     required this.expandAlbums,
     required this.expandPeople,
     required this.openMap,
+    required this.openVideos,
     required this.openCollection,
     required this.openTrash,
   });
@@ -28,6 +29,7 @@ class AlbumHomeActions {
   final VoidCallback expandAlbums;
   final VoidCallback expandPeople;
   final VoidCallback openMap;
+  final VoidCallback openVideos;
   final void Function(Destination destination) openCollection;
   final VoidCallback openTrash;
 }
@@ -114,7 +116,10 @@ class _AlbumSections {
     );
     return [
       if (!expanded)
-        _albumSectionHeading('People', expand: actions.expandPeople),
+        _albumSectionHeading(
+          'People',
+          expand: people.isEmpty ? null : actions.expandPeople,
+        ),
       if (expanded)
         const SliverToBoxAdapter(
           child: Padding(
@@ -212,60 +217,76 @@ class _AlbumSections {
       );
 
   Widget _pinnedCollections() => SliverToBoxAdapter(
-    child: SizedBox(
-      height: 100 + MediaQuery.textScalerOf(context).scale(12) * 1.4,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            for (final (index, (label, tooltip, icon, open)) in [
-              (
-                'Favorites',
-                'Favorites',
-                Icons.favorite_border,
-                () => actions.openCollection(Destination.favorites),
-              ),
-              (
-                'Offline',
-                'Offline',
-                Icons.offline_bolt_outlined,
-                () => actions.openCollection(Destination.offline),
-              ),
-              (
-                'Bin',
-                'Recently deleted',
-                Icons.restore_from_trash_outlined,
-                () => actions.openTrash(),
-              ),
-              ('Map', 'Photo map', Icons.map_outlined, actions.openMap),
-            ].indexed) ...[
-              if (index > 0) const SizedBox(width: 8),
-              Expanded(
-                child: Tooltip(
-                  message: tooltip,
-                  child: Material(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(20),
-                    child: InkWell(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = MediaQuery.textScalerOf(context).scale(12);
+          final columns = constraints.maxWidth >= size * 22
+              ? 4
+              : constraints.maxWidth >= size * 11
+              ? 2
+              : 1;
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (label, tooltip, icon, open) in [
+                (
+                  'Favorites',
+                  'Favorites',
+                  Icons.favorite_border,
+                  () => actions.openCollection(Destination.favorites),
+                ),
+                (
+                  'Offline',
+                  'Offline',
+                  Icons.offline_bolt_outlined,
+                  () => actions.openCollection(Destination.offline),
+                ),
+                (
+                  'Bin',
+                  'Recently deleted',
+                  Icons.restore_from_trash_outlined,
+                  () => actions.openTrash(),
+                ),
+                ('Map', 'Photo map', Icons.map_outlined, actions.openMap),
+              ])
+                SizedBox(
+                  width: (constraints.maxWidth + 8) / columns - 8,
+                  child: Tooltip(
+                    message: tooltip,
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(20),
-                      onTap: open,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(icon, size: 28),
-                          const SizedBox(height: 16),
-                          Text(label, style: const TextStyle(fontSize: 12)),
-                        ],
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: open,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(icon, size: 28),
+                              const SizedBox(height: 10),
+                              Text(
+                                label,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
             ],
-          ],
-        ),
+          );
+        },
       ),
     ),
   );
@@ -355,7 +376,10 @@ class _AlbumSections {
         itemBuilder: (context, index) {
           final album = albums[index];
           return SizedBox(
-            width: 144,
+            width: (MediaQuery.textScalerOf(context).scale(13) * 10).clamp(
+              144.0,
+              280.0,
+            ),
             child: Semantics(
               button: true,
               label: [
@@ -363,45 +387,44 @@ class _AlbumSections {
                 album.kindLabel,
                 album.notBackedUpLabel,
               ].nonNulls.join(', '),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _albumArtwork(album),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.center,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.transparent, Color(0xD9000000)],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 12,
-                      right: 12,
-                      bottom: 14,
-                      child: ExcludeSemantics(
-                        child: Text(
-                          album.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+              child: InkWell(
+                onTap: () => actions.openAlbum(album),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _albumArtwork(album),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.center,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.transparent, Color(0xD9000000)],
                           ),
                         ),
                       ),
-                    ),
-                    _albumBadge(album),
-                    _notBackedUpBadge(album),
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(onTap: () => actions.openAlbum(album)),
-                    ),
-                  ],
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 14,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            album.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      _albumBadge(album),
+                      _notBackedUpBadge(album),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -519,6 +542,48 @@ class _AlbumSections {
 
   List<Widget> home({required bool showPeople}) {
     if (expanded && showPeople) return _peopleSlivers(expanded: true);
+    if (c.destination == Destination.explore) {
+      return [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.map_outlined),
+                    title: const Text('Photo map'),
+                    subtitle: const Text('Browse by location'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: actions.openMap,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.favorite_border),
+                    title: const Text('Favorites'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => actions.openCollection(Destination.favorites),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.videocam_outlined),
+                    title: const Text('Videos'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: actions.openVideos,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.offline_bolt_outlined),
+                    title: const Text('Offline files'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => actions.openCollection(Destination.offline),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (c.peopleAvailable != false || c.people.isNotEmpty)
+          ..._peopleSlivers(),
+      ];
+    }
     final errors = [?c.sharedAlbumError, ?c.nativeAlbumError];
     if (!expanded) {
       return [
@@ -546,7 +611,6 @@ class _AlbumSections {
             ),
           ),
         for (final error in errors) _errorCard(error),
-        ..._peopleSlivers(),
       ];
     }
     return [

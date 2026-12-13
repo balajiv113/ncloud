@@ -53,6 +53,24 @@ FadeTransition _fade(WidgetTester tester) => tester.widget<FadeTransition>(
 );
 
 void main() {
+  testWidgets('Explore opens Favorites and back returns to Explore', (
+    tester,
+  ) async {
+    final controller = await _library(tester);
+    await tester.tap(find.byTooltip('Explore'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favorites'));
+    await tester.pumpAndSettle();
+    expect(controller.destination, Destination.favorites);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(controller.destination, Destination.explore);
+    await tester.tap(find.text('Videos'));
+    await tester.pumpAndSettle();
+    expect(_title(tester), 'Videos');
+    expect(find.bySemanticsLabel('Alpine morning.jpg'), findsNothing);
+  });
+
   testWidgets('horizontal swipes follow dock order without wrapping', (
     tester,
   ) async {
@@ -61,17 +79,22 @@ void main() {
     expect(controller.destination, Destination.timeline);
     await _swipe(tester, -140);
     expect(controller.destination, Destination.albums);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Albums');
+    await _swipe(tester, -140);
+    expect(controller.destination, Destination.explore);
+    expect(_title(tester), 'Explore');
     await _swipe(tester, -140);
     expect(controller.destination, Destination.drive);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Drive');
     await _swipe(tester, -140);
     expect(controller.destination, Destination.drive);
+    await _swipe(tester, 140);
+    expect(controller.destination, Destination.explore);
     await _swipe(tester, 140);
     expect(controller.destination, Destination.albums);
     await _swipe(tester, 140);
     expect(controller.destination, Destination.timeline);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Photos');
     expect(tester.takeException(), isNull);
   });
 
@@ -83,12 +106,13 @@ void main() {
     expect(controller.destination, Destination.timeline);
   });
 
-  testWidgets('destinations show the app name and nested views keep context', (
+  testWidgets('destinations and nested views show the current location', (
     tester,
   ) async {
     final controller = await _library(tester);
     for (final (destination, title) in [
-      (Destination.timeline, 'Timeline'),
+      (Destination.timeline, 'Photos'),
+      (Destination.explore, 'Explore'),
       (Destination.albums, 'Albums'),
       (Destination.drive, 'Drive'),
       (Destination.favorites, 'Favorites'),
@@ -96,10 +120,9 @@ void main() {
     ]) {
       await controller.select(destination);
       await tester.pumpAndSettle();
-      expect(_title(tester), 'ncloud', reason: title);
+      expect(_title(tester), title);
       if (destination == Destination.drive) {
-        expect(find.text('Drive'), findsOneWidget);
-        expect(find.text('Drive').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Drive').hitTestable(), findsOneWidget);
       }
     }
     await controller.select(Destination.drive);
@@ -184,7 +207,7 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(controller.destination, Destination.timeline);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Photos');
     expect(_slide(tester).position.value, Offset.zero);
     expect(_fade(tester).opacity.value, 1);
     expect(tester.takeException(), isNull);
@@ -226,7 +249,7 @@ void main() {
     await tester.drag(carousel, const Offset(-160, 0));
     await tester.pumpAndSettle();
     expect(controller.destination, Destination.albums);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Albums');
   });
 
   testWidgets('selection and search cannot be dismissed by a swipe', (
@@ -266,7 +289,7 @@ void main() {
     await first.up();
     await tester.pumpAndSettle();
     expect(controller.destination, Destination.timeline);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Photos');
   });
 
   testWidgets('nested albums, folders and collections do not swipe away', (
@@ -282,7 +305,7 @@ void main() {
     expect(_title(tester), 'Albums');
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Albums');
     await controller.openSmartAlbum(['Photos', 'Travel', 'Japan', 'Kyoto']);
     await tester.pumpAndSettle();
     await _swipe(tester, -140);
@@ -290,7 +313,7 @@ void main() {
     expect(controller.directory, ['Photos', 'Travel', 'Japan', 'Kyoto']);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Albums');
     await tester.tap(find.byKey(const ValueKey('navigate-drive')));
     await tester.pumpAndSettle();
     await controller.openFolder(
@@ -304,7 +327,7 @@ void main() {
     await tester.pumpAndSettle();
     await _swipe(tester, -140);
     expect(controller.destination, Destination.favorites);
-    expect(_title(tester), 'ncloud');
+    expect(_title(tester), 'Favorites');
   });
 
   testWidgets('returning to a destination restores its scroll position', (

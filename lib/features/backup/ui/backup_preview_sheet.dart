@@ -73,7 +73,9 @@ class _BackupPreviewSheetState extends State<BackupPreviewSheet> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: 12),
-                      Text('Looking at what is on your phone…'),
+                      Expanded(
+                        child: Text('Looking at what is on your phone…'),
+                      ),
                     ],
                   ),
                 )
@@ -152,12 +154,14 @@ class _Body extends StatelessWidget {
       children: [
         if (p.isEmpty) ...[
           Text(
-            p.found == 0
+            p.blocked > 0
+                ? 'Some files need attention.'
+                : p.found == 0
                 ? 'There is nothing to back up yet.'
                 : 'Everything is already backed up.',
             style: theme.textTheme.headlineSmall,
           ),
-          if (p.found > 0)
+          if (p.found > 0 && p.blocked == 0)
             Text(
               '${formatCount(p.alreadyBackedUp)} files, all on your server.',
             ),
@@ -168,9 +172,7 @@ class _Body extends StatelessWidget {
             style: theme.textTheme.headlineSmall,
           ),
           Text(
-            'will be uploaded. At an assumed 20 Mbps that would take about '
-            '${_BackupPreviewSheetState._estimate(p.bytes)}; the card shows '
-            'the real speed and time left once it runs.',
+            'Estimated time at 20 Mbps: ${_BackupPreviewSheetState._estimate(p.bytes)}.',
             style: theme.textTheme.bodySmall,
           ),
         ],
@@ -224,9 +226,7 @@ class _Body extends StatelessWidget {
         if (!p.isEmpty) ...[
           const SizedBox(height: 12),
           Text(
-            'Photos that turn out to be on your server already are recognised '
-            'while uploading and are not uploaded twice. Nothing is deleted, '
-            'on your phone or on your server.',
+            'Matching copies are skipped. Nothing is deleted from your phone or Nextcloud.',
             style: theme.textTheme.bodySmall,
           ),
         ],

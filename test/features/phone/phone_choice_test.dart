@@ -77,31 +77,32 @@ PhoneTimeline overlay(PhoneSource source, PhoneChoiceStore choices) =>
 
 void main() {
   group('the choice', () {
-    test(
-      'the first time, the user is asked, and yes shows the photos',
-      () async {
-        final source = _Source();
-        final choices = MemoryPhoneChoiceStore(PhoneChoice.ask);
-        final phone = overlay(source, choices);
-        expect(await phone.load(), isTrue);
-        expect(source.requests, ['asked']);
-        expect(choices.choice, PhoneChoice.show);
-        expect(phone.files, hasLength(1));
-        await phone.load();
-        expect(
-          source.requests,
-          hasLength(1),
-          reason: 'asked once, not every time',
-        );
-      },
-    );
+    test('browsing does not request access until the user opts in', () async {
+      final source = _Source();
+      final choices = MemoryPhoneChoiceStore(PhoneChoice.ask);
+      final phone = overlay(source, choices);
+      expect(await phone.load(), isFalse);
+      expect(source.requests, isEmpty);
+      expect(await phone.setShown(true), isTrue);
+      expect(await phone.load(), isTrue);
+      expect(source.requests, ['asked']);
+      expect(choices.choice, PhoneChoice.show);
+      expect(phone.files, hasLength(1));
+      await phone.load();
+      expect(
+        source.requests,
+        hasLength(1),
+        reason: 'asked once, not every time',
+      );
+    });
 
     test(
-      'the first time, no turns them off, and the user is not asked again',
+      'declining a request keeps photos off without another prompt',
       () async {
         final source = _Source()..granted = LibraryPermission.denied;
         final choices = MemoryPhoneChoiceStore(PhoneChoice.ask);
         final phone = overlay(source, choices);
+        expect(await phone.setShown(true), isFalse);
         expect(await phone.load(), isFalse);
         expect(choices.choice, PhoneChoice.hide);
         expect(phone.files, isEmpty);

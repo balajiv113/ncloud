@@ -4,8 +4,6 @@ import '../../app/status_sink.dart';
 import '../../core/cloud/cloud_backend.dart';
 import '../../diagnostics.dart';
 import '../../models.dart';
-import '../../providers/routing_backend.dart';
-import 'account_registry.dart';
 import 'browser_login.dart';
 import 'session_store.dart';
 
@@ -16,7 +14,6 @@ class AccountSession {
   AccountSession({
     required this.client,
     required this.store,
-    this.registry,
     required this.status,
     required this.disposed,
     required this.active,
@@ -27,9 +24,6 @@ class AccountSession {
   final CloudBackend client;
   final SessionStore store;
 
-  /// The app's account registry, which restore loads so every saved account is
-  /// known. Null gives the session its own.
-  final AccountRegistry? registry;
   final StatusSink status;
   final bool Function() disposed;
 
@@ -60,11 +54,8 @@ class AccountSession {
     bool current() => !disposed() && version == _version;
     Account? restored;
     try {
-      final registry =
-          this.registry ?? AccountRegistry(backend: client, store: store);
-      await registry.load();
+      restored = await store.readSession(client);
       if (!current()) return (account: null, current: false);
-      restored = registry.active;
     } catch (e) {
       if (current()) {
         status.error =
@@ -72,34 +63,6 @@ class AccountSession {
       }
     }
     return (account: restored, current: current());
-  }
-
-  /// Signs in to an Immich server with an API key. Needs a client that routes
-  /// to Immich.
-  Future<void> immichLogin(String server, String apiKey) async {
-    final version = ++_version;
-    signingIn = true;
-    status.error = null;
-    onChanged();
-    try {
-      final routing = client;
-      if (routing is! RoutingCloudBackend) {
-        throw const CloudException('Immich sign-in is not available here.');
-      }
-      final result = await routing.authenticateImmich(
-        normalizeServer(server),
-        apiKey,
-      );
-      if (version != _version) return;
-      await _accept(result);
-    } catch (e) {
-      if (version == _version) status.error = errorMessage(e);
-    } finally {
-      if (version == _version) {
-        signingIn = false;
-        onChanged();
-      }
-    }
   }
 
   Future<void> passwordLogin(

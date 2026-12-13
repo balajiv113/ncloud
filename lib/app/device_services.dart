@@ -11,14 +11,11 @@ import '../features/phone/phone_source.dart';
 import '../features/phone/phone_timeline.dart';
 import '../models.dart';
 
-/// The device's own services: the phone's library and the backup engine. They
-/// belong to the device, not to any one account, so every account's controller
-/// shares them. Controllers subscribe to their changes.
+/// The phone's library and the signed-in account's backup engine.
 class DeviceServices {
   DeviceServices({
     required this.client,
     required this.activeAccount,
-    required this.signedInAccounts,
     BackupController? backup,
     PhoneTimeline? phone,
   }) : _backup = backup,
@@ -29,7 +26,6 @@ class DeviceServices {
 
   final CloudBackend client;
   final Account? Function() activeAccount;
-  final List<Account> Function() signedInAccounts;
 
   static final PhoneTimeline noPhone = PhoneTimeline.none();
 
@@ -93,12 +89,6 @@ class DeviceServices {
       readAccess: NativeFolderAccess.new,
       client: client,
       account: activeAccount,
-      signedInAccount: (key) {
-        for (final saved in signedInAccounts()) {
-          if (saved.storageKey == key) return saved;
-        }
-        return null;
-      },
       journal: journal,
       scheduler: Platform.isAndroid
           ? AndroidBackupScheduler()

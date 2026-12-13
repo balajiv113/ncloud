@@ -15,7 +15,6 @@ class TimelineSlivers extends StatelessWidget {
   const TimelineSlivers({
     super.key,
     required this.controller,
-    this.ownerOf,
     required this.sections,
     required this.media,
     required this.density,
@@ -30,9 +29,6 @@ class TimelineSlivers extends StatelessWidget {
 
   final AppController controller;
 
-  /// The controller that owns a photo, so its preview is fetched with that
-  /// account. Null means [controller] owns everything.
-  final AppController Function(CloudFile file)? ownerOf;
   final List<TimelineSection> sections;
 
   /// Every photo of the view, which the viewer pages through.
@@ -54,7 +50,7 @@ class TimelineSlivers extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget tile(CloudFile file) => MediaGridTile(
       file: file,
-      controller: ownerOf?.call(file) ?? controller,
+      controller: controller,
       selected: selected.contains(file.key),
       selecting: selecting,
       onTap: () => onOpen(file, media),

@@ -84,7 +84,7 @@ class LibraryAppBar extends StatelessWidget {
       actions: [
         if (!selecting) ...[
           IconButton(
-            tooltip: 'Search loaded items',
+            tooltip: searching ? 'Close search' : 'Search loaded items',
             icon: Icon(searching ? Icons.close : Icons.search),
             onPressed: onToggleSearch,
           ),

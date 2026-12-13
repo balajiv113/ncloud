@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:io';
+import '../../features/backup/ui/backup_shortcut.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app_controller.dart';
-import '../combined_library.dart';
 import '../../features/albums/album_entries.dart';
 import '../browse_target.dart';
 import '../../features/timeline/change_monitor.dart';
 import 'library_view_state.dart';
+import 'library_view.dart';
 import '../../features/albums/albums_home.dart';
 import '../../features/phone/phone_viewer.dart';
 import '../../features/viewer/asset_viewer.dart';
@@ -33,12 +35,8 @@ import 'library_scope.dart';
 import '../../features/timeline/timeline_sections.dart';
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.controller, this.combined});
+  const AppShell({super.key, required this.controller});
   final AppController controller;
-
-  /// The combined timeline across accounts, when several are signed in. Null
-  /// means the active controller owns everything it shows.
-  final CombinedLibrary? combined;
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -48,6 +46,7 @@ class _AppShellState extends State<AppShell>
   static const _destinationOrder = [
     Destination.timeline,
     Destination.albums,
+    Destination.explore,
     Destination.drive,
   ];
   final _search = TextEditingController();
@@ -69,7 +68,10 @@ class _AppShellState extends State<AppShell>
   double _pinchStart = 0;
   int _prefetchBudget = 2;
   AppController get c => widget.controller;
-  bool get _album => c.destination == Destination.albums;
+  bool get _album =>
+      c.destination == Destination.albums ||
+      c.destination == Destination.explore;
+  Destination _returnTo = Destination.albums;
   bool get _drive => c.destination == Destination.drive;
   bool get _albumHome =>
       _album &&
@@ -103,6 +105,7 @@ class _AppShellState extends State<AppShell>
   void initState() {
     super.initState();
     _lastDestination = c.destination;
+    if (c.destination == Destination.explore) _returnTo = Destination.explore;
     _destinationAnimation = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 280),
@@ -296,6 +299,10 @@ class _AppShellState extends State<AppShell>
 
   Future<void> _navigate(Destination destination) async {
     _activity();
+    if (destination == Destination.explore ||
+        destination == Destination.albums) {
+      _returnTo = destination;
+    }
     final previous = c.destination;
     if (previous != destination && _atNavigationRoot && _scroll.hasClients) {
       _destinationOffsets[previous] = _scroll.offset;
@@ -327,27 +334,17 @@ class _AppShellState extends State<AppShell>
     } else if ((_album && !_albumHome) ||
         c.destination == Destination.sharedFolder) {
       _resetView(keepAlbumSection: true);
-      c.select(Destination.albums);
+      c.select(_returnTo);
     } else if (_collection) {
-      _navigate(Destination.albums);
+      _navigate(_returnTo);
     } else {
       _resetView();
       c.goTo(c.directory.sublist(0, c.directory.length - 1));
     }
   }
 
-  /// The controller of the account that owns [file]; the active one when no
-  /// combined library is shown or the file is not in it.
-  AppController _ownerOf(CloudFile file) =>
-      widget.combined?.controllerForFile(file) ?? c;
-
-  /// The Timeline's items: every account's when a combined library is shown.
-  List<CloudFile> get _timelineItems => widget.combined == null
-      ? c.timelineItems
-      : [for (final item in widget.combined!.items) item.file];
-
   List<CloudFile> get _visible => _view.visibleFiles(
-    _view.query.isEmpty ? _timelineItems : _withServerResults(_timelineItems),
+    _view.query.isEmpty ? c.timelineItems : _withServerResults(c.timelineItems),
     drive: _drive,
     collection: _collection,
   );
@@ -398,7 +395,7 @@ class _AppShellState extends State<AppShell>
               : AssetViewer(
                   files: media,
                   initialIndex: media.indexWhere((f) => f.key == file.key),
-                  controller: _ownerOf(file),
+                  controller: c,
                 ),
           transitionsBuilder: (_, animation, _, child) => FadeTransition(
             opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
@@ -407,7 +404,7 @@ class _AppShellState extends State<AppShell>
         ),
       );
     } else {
-      fileActions(context, _ownerOf(file), file);
+      fileActions(context, c, file);
     }
   }
 
@@ -451,18 +448,21 @@ class _AppShellState extends State<AppShell>
             ? (_albumHome
                   ? (_view.albumsExpanded
                         ? (_view.showPeople ? 'People' : 'Albums')
+                        : c.destination == Destination.explore
+                        ? 'Explore'
                         : 'Albums')
                   : c.directory.lastOrNull ?? 'Photos')
             : _drive
             ? (c.directory.lastOrNull ?? 'Drive')
-            : 'Timeline');
+            : _view.filter == MediaFilter.videos
+            ? 'Videos'
+            : 'Photos');
     return PopScope(
       canPop: !_view.selecting && !detail && c.directory.isEmpty && !c.busy,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !c.busy) _back();
       },
       child: Scaffold(
-        extendBody: true,
         body: SafeArea(
           bottom: false,
           child: GestureDetector(
@@ -550,13 +550,7 @@ class _AppShellState extends State<AppShell>
                               LibraryAppBar(
                                 title: _view.selecting
                                     ? '${_view.selected.length} selected'
-                                    : c.directory.isNotEmpty ||
-                                          c.activeCloudAlbum != null ||
-                                          c.activePerson != null ||
-                                          c.activeMapBounds != null ||
-                                          (_albumHome && _view.albumsExpanded)
-                                    ? title
-                                    : 'ncloud',
+                                    : title,
                                 showBack:
                                     _view.selecting ||
                                     detail ||
@@ -608,6 +602,13 @@ class _AppShellState extends State<AppShell>
                                       : null,
                                 ),
                               ),
+                              if (c.destination == Destination.timeline &&
+                                  !_view.selecting &&
+                                  !_view.searching &&
+                                  (Platform.isAndroid || Platform.isIOS))
+                                SliverToBoxAdapter(
+                                  child: BackupShortcut(controller: c),
+                                ),
                               if ((c.error ??
                                       (_albumHome ? c.catalogueError : null))
                                   case final error?)
@@ -693,8 +694,8 @@ class _AppShellState extends State<AppShell>
                                     ),
                                   ),
                                 ),
-                              const SliverToBoxAdapter(
-                                child: SizedBox(height: 130),
+                              SliverToBoxAdapter(
+                                child: SizedBox(height: _drive ? 88 : 24),
                               ),
                             ],
                           ),
@@ -734,7 +735,9 @@ class _AppShellState extends State<AppShell>
                 active: _drive
                     ? Destination.drive
                     : _album || _collection
-                    ? Destination.albums
+                    ? _albumHome
+                          ? c.destination
+                          : _returnTo
                     : Destination.timeline,
                 busy: c.busy,
                 onSelect: _navigate,
@@ -767,7 +770,6 @@ class _AppShellState extends State<AppShell>
 
   late final _scope = LibraryScope(
     controller: c,
-    ownerOf: widget.combined == null ? null : _ownerOf,
     view: _view,
     open: _open,
     toggle: _toggle,
@@ -795,6 +797,12 @@ class _AppShellState extends State<AppShell>
     expandAlbums: () => _expandSection(),
     expandPeople: () => _expandSection(people: true),
     openMap: _openMap,
+    openVideos: () async {
+      await _navigate(Destination.timeline);
+      if (mounted && c.destination == Destination.timeline) {
+        setState(() => _view.filter = MediaFilter.videos);
+      }
+    },
     openCollection: _navigate,
     openTrash: _openTrash,
   );
@@ -889,14 +897,7 @@ class _AppShellState extends State<AppShell>
       return;
     }
     if (operation == 'delete' && !await confirmDelete(context, files)) return;
-    final byOwner = CombinedLibrary.groupByOwner(files, _ownerOf);
-    for (final entry in byOwner.entries) {
-      await entry.key.organize(
-        entry.value,
-        operation,
-        destination: destination,
-      );
-    }
+    await c.organize(files, operation, destination: destination);
     if (mounted) setState(() => _view.selected.clear());
   }
 }

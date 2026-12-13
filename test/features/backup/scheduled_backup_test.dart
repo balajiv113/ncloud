@@ -613,7 +613,7 @@ void main() {
     await tester.tap(find.text('Daily').last);
     await tester.pumpAndSettle();
     expect(find.text('Time'), findsOneWidget);
-    expect(find.text('Best effort'), findsOneWidget);
+    expect(find.textContaining('delay the backup'), findsOneWidget);
     expect(find.text('Only while charging'), findsNothing);
     expect(find.text('Continue in background'), findsNothing);
     expect(find.text('Cron'), findsNothing);

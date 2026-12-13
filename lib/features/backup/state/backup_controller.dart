@@ -133,6 +133,8 @@ class BackupController extends ChangeNotifier {
     }
   }
 
+  bool get loaded => _owner != null && _owner == _accountKey;
+
   bool get busy =>
       activeId != null ||
       _batch != null ||

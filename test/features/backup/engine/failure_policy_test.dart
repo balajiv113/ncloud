@@ -184,6 +184,28 @@ void main() {
       },
     );
 
+    test('replayed bytes do not reset the bar or confirm the file', () {
+      final p = SyncProgress()
+        ..toUpload = 1
+        ..bytesTotal = 100;
+      final file = p.start('video', 100)
+        ..step = ActiveFile.upload
+        ..sent = 50;
+      final halfway = p.fraction;
+      file.sent = 10;
+      expect(p.fraction, halfway);
+      expect(p.sending, 10);
+      file.sent = 100;
+      expect(p.fraction, lessThan(1));
+      file.waitForRetry();
+      expect(p.fraction, greaterThan(halfway!));
+      expect(p.bytesDone, 0);
+      expect(p.transferred, 0);
+      p.finish(file);
+      p.uploaded(100, DateTime(2025));
+      expect(p.fraction, 1);
+    });
+
     test('counts come from the files in hand and add up', () {
       final p = SyncProgress()..toUpload = 5;
       final a = p.start('a', 10)..step = ActiveFile.copy;

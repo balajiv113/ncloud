@@ -1,12 +1,7 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_controller.dart';
-import 'app/browse_target.dart';
-import 'app/combined_library.dart';
-import 'app/device_services.dart';
-import 'features/account/account_controllers.dart';
+import 'features/account/login_screen.dart';
 import 'core/storage/local_cache.dart';
 import 'app/shell/app_shell.dart';
 import 'features/timeline/warm_start_screen.dart';
@@ -18,21 +13,11 @@ void main() {
   PaintingBinding.instance.imageCache
     ..maximumSize = 3000
     ..maximumSizeBytes = 256 * 1024 * 1024;
-  final client = createCloudBackend();
-  late final AppController controller;
-  // The phone library and the backup engine belong to the device, so they are
-  // created once here and shared by every account's controller.
-  final services = DeviceServices(
-    client: client,
-    activeAccount: () => controller.account,
-    signedInAccounts: () => controller.savedAccounts,
-  );
-  controller = AppController(
+  final controller = AppController(
     store: SecureSessionStore(),
-    client: client,
+    client: createCloudBackend(),
     cache: LocalCache.platform(),
     pathlessTimeline: true,
-    services: services,
   );
   runApp(NcloudApp(controller: controller));
 }
@@ -46,46 +31,11 @@ class NcloudApp extends StatefulWidget {
 }
 
 class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
-  /// One controller per signed-in account, and the combined timeline over them.
-  /// Built only while more than one account is saved on the device.
-  AccountControllers? _accounts;
-  CombinedLibrary? _combined;
-  final Set<AppController> _loaded = {};
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.controller.addListener(_refreshAccounts);
     widget.controller.initialize();
-  }
-
-  void _refreshAccounts() {
-    final primary = widget.controller;
-    final active = primary.account;
-    if (active == null || primary.savedAccounts.length < 2) {
-      _accounts?.dispose();
-      _accounts = null;
-      _combined = null;
-      return;
-    }
-    final set = _accounts ??= AccountControllers(
-      registry: primary.accountRegistry,
-      build: (_) => AppController(
-        store: primary.store,
-        client: createCloudBackend(),
-        pathlessTimeline: true,
-        services: primary.deviceServices,
-      ),
-    );
-    set.adopt(active.storageKey, primary);
-    set.sync();
-    for (final (_, controller) in set.entries) {
-      if (identical(controller, primary) || !_loaded.add(controller)) continue;
-      controller.target = const TimelineTarget();
-      unawaited(controller.load());
-    }
-    _combined = CombinedLibrary(set);
   }
 
   @override
@@ -97,8 +47,6 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.controller.removeListener(_refreshAccounts);
-    _accounts?.dispose();
     widget.controller.dispose();
     super.dispose();
   }
@@ -117,10 +65,13 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
             body: Center(child: CircularProgressIndicator()),
           );
         }
+        if (!widget.controller.connected) {
+          return LoginScreen(controller: widget.controller);
+        }
         if (widget.controller.warmUp.warming) {
           return WarmStartScreen(controller: widget.controller);
         }
-        return AppShell(controller: widget.controller, combined: _combined);
+        return AppShell(controller: widget.controller);
       },
     ),
   );
