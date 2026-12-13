@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import '../engine/sync_progress.dart';
@@ -26,30 +27,37 @@ class BackupNotifications {
     if (!checking && p.phase != 'Uploading') return;
     final now = DateTime.now();
     final changed = _phase != p.phase;
-    if (!changed && (Platform.isIOS || now.difference(_sent!).inSeconds < 2))
+    if (!changed && (Platform.isIOS || now.difference(_sent!).inSeconds < 2)) {
       return;
+    }
     _phase = p.phase;
     _sent = now;
     final total = checking ? p.toUpload : p.toUpload - p.recognised - p.moved;
     final done = checking ? p.cloudChecked : p.transferred;
     final title = checking ? 'Checking cloud copies' : 'Backing up files';
     final detail = Platform.isIOS ? '$total files' : '$done of $total files';
-    _post(
-      title,
-      p.retrying > 0 ? 'Connection interrupted · retrying' : detail,
-      done,
-      total,
+    unawaited(
+      _post(
+        title,
+        p.retrying > 0 ? 'Connection interrupted · retrying' : detail,
+        done,
+        total,
+      ),
     );
   }
 
-  void finish(SyncProgress p, {required bool stopped, String? error}) {
+  Future<void> finish(
+    SyncProgress p, {
+    required bool stopped,
+    String? error,
+  }) async {
     if (!Platform.isIOS) return;
     final title = stopped
         ? 'Backup paused'
         : error != null || p.problems > 0
         ? 'Backup needs attention'
         : 'Backup complete';
-    _post(
+    await _post(
       title,
       '${p.transferred} uploaded · ${p.recognised + p.moved + p.alreadyBackedUp} already saved',
       0,

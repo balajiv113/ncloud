@@ -191,9 +191,7 @@ class SyncRunner {
         await _skipCoveredFolders(pair);
         final service = backgroundService;
         _backgroundRequested =
-            !headless &&
-            service != null &&
-            await service.permission(request: service is NativeSyncBackground);
+            !headless && service != null && await service.permission();
         if (!headless && service != null && !_backgroundRequested) {
           progress.note('Notifications off · keep the app open during backup');
           progress.notificationsOff = true;
@@ -252,7 +250,7 @@ class SyncRunner {
         if (locked) {
           try {
             state = await _settle(pair);
-            notifications?.finish(progress, error: error, stopped: _stop);
+            await notifications?.finish(progress, error: error, stopped: _stop);
           } finally {
             await runLock.release(pair.account);
           }

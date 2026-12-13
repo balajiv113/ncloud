@@ -5,6 +5,7 @@ import 'package:ncloud/features/backup/engine/failure_policy.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart';
 import 'package:ncloud/features/backup/model/backup_schedule.dart';
 import 'package:ncloud/features/backup/background/android_backup.dart';
+import 'package:ncloud/features/backup/platform/backup_notifications.dart';
 import 'package:workmanager/workmanager.dart';
 
 class RecordingWorkmanager extends WorkmanagerPlatform {
@@ -209,6 +210,37 @@ void main() {
       });
       return asked;
     }
+
+    test(
+      'updates the same system notification for checking and uploading',
+      () async {
+        final events = <Map>[];
+        messenger.setMockMethodCallHandler(NativeFolderAccess.channel, (
+          call,
+        ) async {
+          expect(call.method, 'backupNotification');
+          events.add(call.arguments as Map);
+          return null;
+        });
+        final notifications = BackupNotifications(androidId: 23456);
+        final p = SyncProgress()
+          ..toUpload = 18
+          ..cloudChecked = 7
+          ..phase = 'Checking cloud copies';
+        notifications.update(p);
+        notifications.update(p..cloudChecked = 8);
+        p
+          ..phase = 'Uploading'
+          ..recognised = 12
+          ..transferred = 2;
+        notifications.update(p);
+        await messenger.platformMessagesFinished;
+        expect(events.map((e) => e['id']), [23456, 23456]);
+        expect(events.first['title'], 'Checking cloud copies');
+        expect(events.first['detail'], '7 of 18 files');
+        expect(events.last['detail'], '2 of 6 files');
+      },
+    );
 
     test('goes ahead once it is showing, with no picker calls', () async {
       final asked = answers(['shown']);

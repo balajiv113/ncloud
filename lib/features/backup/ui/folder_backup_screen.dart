@@ -111,10 +111,13 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         : _start(() => sync.run(pair));
   }
 
-  Future<void> _start(Future<void> Function() run) async {
+  Future<void> _start(Future<void> Function() run) => _perform(() async {
     if (Platform.isIOS) await BackupNotifications().request();
-    if (mounted) await _perform(run);
-  }
+    if (Platform.isAndroid) {
+      await sync.backgroundService.permission(request: true);
+    }
+    if (mounted) await run();
+  });
 
   /// Shows what a backup would do. With [start], saying yes runs it.
   Future<void> _preview(FolderPair pair, {required bool start}) async {
@@ -161,7 +164,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ],
       ),
     );
-    if (confirmed == true) await _perform(() => sync.backUpAgain(pair));
+    if (confirmed == true && mounted) {
+      await _start(() => sync.backUpAgain(pair));
+    }
   }
 
   /// Removes a backup rule. Files already on the server stay where they are.

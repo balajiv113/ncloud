@@ -413,7 +413,6 @@ class SyncEngine {
     FolderPair pair,
     List<_Item> todo,
   ) async {
-    progress.begin(_clock());
     _limit = AdaptiveLimit(
       start: pair.uploadConcurrency,
       max: maxUploads ?? pair.uploadConcurrency,
@@ -1079,7 +1078,7 @@ class _Uploader {
     // Bound remote reads separately from uploads: when checksums are absent
     // each check may stream an entire original from the server.
     await runConcurrently(items, limit.max.clamp(1, 4), (item) async {
-      engine.check(pair);
+      await engine._requireNetwork(pair);
       try {
         if (await _settleOne(item)) settled.add(item);
       } on SyncStopped {
@@ -1122,7 +1121,11 @@ class _Uploader {
       return false;
     }
     final active = item.active ??= _progress.start(item.entry.name, expected);
-    final lane = _laneFor(expected);
+    // PhotoKit may not provide a local size. A matching server name still
+    // lets us keep large videos out of the small-file copy slots.
+    final lane = _laneFor(
+      expected < 0 ? folder.byName[item.path.last]!.size : expected,
+    );
     await lane.copies.acquire();
     final File copy;
     try {
@@ -1136,8 +1139,9 @@ class _Uploader {
       lane.copies.release();
     }
     final size = await copy.length();
-    if (expected >= 0 && size != expected)
+    if (expected >= 0 && size != expected) {
       throw const FormatException('Source changed during comparison.');
+    }
     final fingerprint = item.fingerprint = await _stage<String>(
       active,
       ActiveFile.check,
