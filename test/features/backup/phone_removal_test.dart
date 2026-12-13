@@ -82,6 +82,133 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  group('remove from device after upload', () {
+    late BackupController sync;
+    setUp(() async {
+      sync = BackupController(
+        client: server,
+        account: () => account,
+        access: device,
+        journal: journal,
+      );
+      await sync.load();
+    });
+    tearDown(() => sync.dispose());
+    Future<FolderPair> save({bool enabled = true}) async {
+      await sync.add(
+        'Phone',
+        DeviceFolder.library(),
+        ['Backup'],
+        wifiOnly: false,
+        removeAfterUpload: enabled,
+        replacing: sync.pairs.firstOrNull,
+      );
+      return sync.pairs.single;
+    }
+
+    test(
+      'opt-in only trashes new uploads, leaving previous backups and matches on the phone',
+      () async {
+        device.add('Camera/earlier.jpg', bytes(1), id: 'earlier');
+        await sync.run(await save(enabled: false));
+        expect(device.prompts, isEmpty);
+        final rule = await save();
+        expect((await journal.pair(rule.id))!.removeAfterUpload, isTrue);
+        device.add('Camera/duplicate.jpg', bytes(1), id: 'duplicate');
+        device.add('Camera/new.jpg', bytes(2), id: 'new');
+        device.add('Trips/new.jpg', bytes(3), id: 'trip');
+        await sync.run(rule);
+        expect(sync.error, isNull);
+        expect(device.prompts, [1, 1]);
+        expect(
+          device.entries.keys,
+          unorderedEquals(['Camera/earlier.jpg', 'Camera/duplicate.jpg']),
+        );
+        expect(server.files, hasLength(3));
+        expect(await journal.cleanupCount(rule.id), 0);
+        await sync.run(rule);
+        expect(device.prompts, [1, 1]);
+      },
+    );
+
+    test(
+      'declining the system prompt keeps the originals and never prompts again on refresh',
+      () async {
+        device.add('Camera/a.jpg', bytes(1), id: 'a');
+        device.declineAt = 1;
+        final rule = await save();
+        await sync.run(rule);
+        await sync.refreshResults();
+        await sync.run(rule);
+        expect(device.prompts, [1]);
+        expect(device.entries, hasLength(1));
+        expect(server.files, hasLength(1));
+      },
+    );
+
+    test(
+      'a partial run leaves every original in place until retry succeeds',
+      () async {
+        final rule = await save();
+        device.add('Trips/a.jpg', bytes(1), id: 'a');
+        device.add('Trips/b.jpg', bytes(2), id: 'b');
+        device.beforeExport = (name) {
+          if (name == 'b.jpg') throw const FormatException('Unreadable');
+        };
+        await sync.run(rule);
+        expect(device.prompts, isEmpty);
+        expect(device.entries, hasLength(2));
+        expect(server.files, hasLength(1));
+        device.beforeExport = null;
+        await sync.retryFailed(rule);
+        expect(device.prompts, [2]);
+        expect(device.entries, isEmpty);
+        expect(server.files, hasLength(2));
+      },
+    );
+
+    test(
+      'a new Live Photo resource never removes a previously saved sibling',
+      () async {
+        device.add('Trips/a.jpg', bytes(1), id: 'live');
+        await sync.run(await save(enabled: false));
+        device.add('Trips/a.mov', bytes(2), id: 'live');
+        await sync.run(await save());
+        expect(device.prompts, isEmpty);
+        expect(device.entries, hasLength(2));
+        expect(server.files, hasLength(2));
+      },
+    );
+
+    test(
+      'a scheduled upload is rechecked before trashing and keeps changed assets',
+      () async {
+        final rule = await save();
+        device.add('a.jpg', bytes(1), id: 'old');
+        device.add('b.jpg', bytes(2), id: 'b');
+        device.add('c.jpg', bytes(3), id: 'c');
+        await SyncEngine(
+          client: server,
+          access: device,
+          journal: journal,
+          progress: SyncProgress(),
+          check: (_) {},
+          onChanged: () {},
+        ).run(account, rule);
+        expect(await journal.cleanupCount(rule.id), 3);
+        await journal.writeState(rule.id, {
+          'status': 'success',
+          'pendingCleanup': 3,
+        });
+        device.add('a.jpg', bytes(1), id: 'new');
+        server.files.remove('Backup/Phone/b.jpg');
+        await sync.refreshResults();
+        expect(device.prompts, [1]);
+        expect(device.entries.keys, unorderedEquals(['a.jpg', 'b.jpg']));
+      },
+    );
+  });
+
   group('what can be cleared', () {
     test('lists albums and folders with their size, biggest first', () async {
       device.add('Trips/a.jpg', bytes(1));

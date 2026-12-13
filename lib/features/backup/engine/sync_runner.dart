@@ -250,7 +250,9 @@ class SyncRunner {
         pair.lastRun = DateTime.now();
         await journal.completed(pair.id, pair.lastRun!);
         progress.phase = progress.problems == 0
-            ? 'Up to date · no files deleted'
+            ? pair.removeAfterUpload
+                  ? 'Backup complete'
+                  : 'Up to date · no files deleted'
             : 'Done · ${progress.problems} '
                   '${progress.problems == 1 ? 'file' : 'files'} could not be '
                   'backed up';
@@ -381,6 +383,9 @@ class SyncRunner {
       'error': error,
       'errorCode': errorCode,
       'firstFailure': firstFailure,
+      'cleanupMessage': null,
+      if (pair.removeAfterUpload)
+        'pendingCleanup': await journal.cleanupCount(pair.id),
       ...progress.toJson(),
       'finished': DateTime.now().toUtc().toIso8601String(),
     });

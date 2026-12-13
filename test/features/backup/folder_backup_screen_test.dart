@@ -15,7 +15,7 @@ import '../../app_test.dart' show MemoryStore;
 import 'backup_controller_test.dart' show CloudFolders;
 import '../../nextcloud_client_test.dart' as fixtures;
 
-class PickerAccess implements FolderAccess, PhotoAlbumAccess {
+class PickerAccess implements FolderAccess, PhotoAlbumAccess, RemovableAccess {
   int folderPicks = 0, albumLists = 0;
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -85,6 +85,7 @@ class MemoryBackupController extends BackupController {
     DeviceFolder folder,
     List<String> remote, {
     bool wifiOnly = true,
+    bool removeAfterUpload = false,
     bool trustNameSize = false,
     SyncRules rules = const SyncRules.all(),
     int uploadConcurrency = 1,
@@ -103,6 +104,7 @@ class MemoryBackupController extends BackupController {
         remote: remote,
         rules: rules,
         wifiOnly: wifiOnly,
+        removeAfterUpload: removeAfterUpload,
         schedule: schedule,
       ),
     ];
@@ -338,6 +340,15 @@ void main() {
     await tester.tap(find.text('Travel'));
     await tester.pumpAndSettle();
     expect(picker.albumLists, 1);
+    final toggle = find.widgetWithText(
+      SwitchListTile,
+      'Remove from device after upload',
+    );
+    await tester.ensureVisible(toggle);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     expect(picker.folderPicks, 0);
     expect(find.text('Only while charging'), findsNothing);
     expect(find.text('Cron'), findsNothing);

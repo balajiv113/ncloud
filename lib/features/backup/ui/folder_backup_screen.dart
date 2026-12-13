@@ -676,6 +676,13 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 ),
               ),
             if (!active) ..._summary(pair, numbers),
+            if (pair.removeAfterUpload)
+              Text(
+                sync.trashingId == pair.id
+                    ? 'Verifying uploads and removing device copies…'
+                    : state?['cleanupMessage'] as String? ??
+                          'Remove from device after upload is on',
+              ),
             if (!active && sync.waitingToRetry(pair))
               ListTile(
                 contentPadding: EdgeInsets.zero,

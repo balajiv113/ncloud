@@ -18,6 +18,7 @@ class FolderPair {
     required this.remote,
     this.directDestination = false,
     this.wifiOnly = true,
+    this.removeAfterUpload = false,
     this.trustNameSize = false,
     this.lastRun,
     this.rules = const SyncRules.all(),
@@ -55,6 +56,9 @@ class FolderPair {
   /// A flat import uses the selected folder itself, including the cloud root.
   final bool directDestination;
   final bool wifiOnly;
+
+  /// Offer device trash confirmation for newly uploaded phone originals.
+  final bool removeAfterUpload;
 
   /// Whether a cloud file with the same name, size and modification time counts as
   /// the same photo without being read. Off by default: names and sizes can
@@ -106,6 +110,7 @@ class FolderPair {
     'remote': remote,
     if (directDestination) 'directDestination': true,
     'wifiOnly': wifiOnly,
+    if (removeAfterUpload) 'removeAfterUpload': true,
     'trustNameSize': trustNameSize,
     'lastRun': lastRun?.toIso8601String(),
     'rules': rules.toJson(),
@@ -136,6 +141,7 @@ class FolderPair {
     remote: (value['remote'] as List).cast<String>(),
     directDestination: value['directDestination'] == true,
     wifiOnly: value['wifiOnly'] as bool,
+    removeAfterUpload: value['removeAfterUpload'] == true,
     lastRun: DateTime.tryParse(value['lastRun'] as String? ?? ''),
     rules: SyncRules.fromJson((value['rules'] as Map).cast<String, dynamic>()),
     // No screen ever set this, so a saved 1 is the old default, not a choice.

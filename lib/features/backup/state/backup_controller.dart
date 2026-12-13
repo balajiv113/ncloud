@@ -120,6 +120,9 @@ class BackupController extends ChangeNotifier {
   bool _lastRunStopped = false;
   bool _disposed = false;
   Future<void>? _running;
+  Completer<void>? _trashing;
+  String? trashingId;
+  bool _stopTrash = false;
   Future<void>? _loading;
   String? _owner;
   int _sessionGeneration = 0;
@@ -317,6 +320,7 @@ class BackupController extends ChangeNotifier {
   bool get loaded => _owner != null && _owner == _accountKey;
 
   bool get busy =>
+      _trashing != null ||
       checkingCleanup ||
       _preparing != null ||
       activeId != null ||
@@ -376,6 +380,7 @@ class BackupController extends ChangeNotifier {
         await refreshResults();
       }
       _scheduleRecovery();
+      await _resumeCleanup();
       if (ios && _foreground) {
         _albumTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
           unawaited(checkAutomaticAlbums());
@@ -396,6 +401,7 @@ class BackupController extends ChangeNotifier {
     DeviceFolder folder,
     List<String> remote, {
     bool wifiOnly = true,
+    bool removeAfterUpload = false,
     bool trustNameSize = false,
     SyncRules rules = const SyncRules.all(),
     int uploadConcurrency = FolderPair.defaultUploadConcurrency,
@@ -433,6 +439,10 @@ class BackupController extends ChangeNotifier {
       name: name.trim().isEmpty ? folder.name : name.trim(),
       folder: folder,
       remote: List.of(remote),
+      removeAfterUpload:
+          removeAfterUpload &&
+          folder.kind != DeviceSourceKind.folder &&
+          access is RemovableAccess,
       wifiOnly: wifiOnly,
       trustNameSize: trustNameSize,
       rules: rules,
@@ -891,6 +901,7 @@ class BackupController extends ChangeNotifier {
   Future<void> pause() async {
     requestPause();
     await _running;
+    await _trashing?.future;
   }
 
   Future<void> runAll() {
@@ -940,6 +951,7 @@ class BackupController extends ChangeNotifier {
   }
 
   void requestPause() {
+    _stopTrash = true;
     _resumeOnReturn = null;
     _runner?.requestStop();
   }
@@ -995,6 +1007,7 @@ class BackupController extends ChangeNotifier {
         if (activeId != pair.id) results[pair.id] = state;
         pair.lastRun = saved?.lastRun;
       }
+      await _resumeCleanup();
       _notify();
     } on Exception catch (e) {
       error = 'Could not read backup results (${e.runtimeType}).';
@@ -1127,7 +1140,11 @@ class BackupController extends ChangeNotifier {
   /// Whether [pair]'s files can be removed from the phone from here: photos
   /// and videos, not arbitrary folders.
   bool canRemoveFromPhone(FolderPair pair) =>
-      pair.folder.kind != DeviceSourceKind.folder && access is RemovableAccess;
+      pair.sourceAccount == null &&
+      pair.sourceArchive == null &&
+      pair.targetAccount == pair.account &&
+      pair.folder.kind != DeviceSourceKind.folder &&
+      access is RemovableAccess;
 
   /// No filename-only links. A cloud asset can offer device removal only
   /// when its receipt, current source and destination all still agree.
@@ -1292,9 +1309,103 @@ class BackupController extends ChangeNotifier {
     await run(pair);
   }
 
+  // Scheduled workers cannot present Android/iOS trash dialogs. Consume
+  // their persisted upload receipts when the signed-in app is foregrounded.
+  Future<void> _resumeCleanup() async {
+    for (final pair in List.of(pairs)) {
+      if (_disposed || !_foreground || busy || _running != null) return;
+      await _cleanupAfterSuccess(pair);
+    }
+  }
+
+  Future<void> _cleanupAfterSuccess(FolderPair pair) async {
+    final state = results[pair.id];
+    if (_disposed ||
+        !_foreground ||
+        _trashing != null ||
+        !pair.removeAfterUpload ||
+        !canRemoveFromPhone(pair) ||
+        state?['status'] != 'success' ||
+        (state?['pendingCleanup'] as int? ?? 0) == 0) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    final task = _trashing = Completer<void>();
+    trashingId = pair.id;
+    _stopTrash = false;
+    bool stopped() =>
+        _stopTrash ||
+        !_foreground ||
+        _disposed ||
+        generation != _sessionGeneration ||
+        _accountKey != pair.account;
+    _notify();
+    var locked = false;
+    try {
+      locked = await runLock.acquire(pair.account);
+      if (!locked || stopped()) return;
+      final saved = await journal.pair(pair.id);
+      final latest = await journal.state(pair.id);
+      if (saved == null ||
+          !saved.removeAfterUpload ||
+          saved.revision != pair.revision ||
+          latest['status'] != 'success' ||
+          stopped()) {
+        return;
+      }
+      final pending = await journal.cleanupCount(pair.id);
+      String message;
+      try {
+        final outcome = await trashUploaded(
+          client: client,
+          access: access,
+          journal: journal,
+          session: _sessionFor(saved),
+          pair: saved,
+          stopped: stopped,
+        );
+        if (stopped() &&
+            outcome.stopped &&
+            !outcome.deviceDeclined &&
+            !_stopTrash) {
+          return;
+        }
+        final kept = pending - outcome.removed;
+        message =
+            '${outcome.removed} moved to device trash${kept > 0 ? ' · $kept kept on device' : ''}';
+        // A declined device prompt is final; never prompt again for it.
+        await journal.finishCleanup(pair.id);
+        if (outcome.removed > 0 && _runner == null && !_disposed) {
+          for (final listener in List.of(_runEndedListeners)) {
+            listener();
+          }
+        }
+      } on Object catch (e) {
+        if (stopped()) return;
+        message =
+            'Upload complete. Device cleanup stopped: ${describeSyncError(e, phase: 'removing').message}';
+      }
+      final changes = {'pendingCleanup': 0, 'cleanupMessage': message};
+      await journal.writeState(pair.id, changes);
+      if (!_disposed && generation == _sessionGeneration) {
+        results[pair.id]?.addAll(changes);
+      }
+    } finally {
+      try {
+        if (locked) await runLock.release(pair.account);
+      } finally {
+        trashingId = null;
+        _trashing = null;
+        task.complete();
+        _notify();
+      }
+    }
+  }
+
   /// Runs one pair now, in the foreground.
   Future<void> run(FolderPair pair) async {
     if (_running != null ||
+        _trashing != null ||
         checkingCleanup ||
         _preparing != null ||
         _disposed ||
@@ -1331,6 +1442,7 @@ class BackupController extends ChangeNotifier {
       final result = await runner.run(session, pair);
       if (result.state != null) {
         results[pair.id] = result.state!;
+        if (!runner.stopRequested) await _cleanupAfterSuccess(pair);
       } else if (runner.error != null) {
         results[pair.id] = {'status': 'error', 'error': runner.error};
       }
@@ -1363,6 +1475,7 @@ class BackupController extends ChangeNotifier {
     unawaited(
       (_running ?? Future<void>.value()).then((_) async {
         await _checking?.future;
+        await _trashing?.future;
         await _preparing?.future;
         await _loading;
         await _automaticTask;

@@ -123,6 +123,48 @@ void main() {
         wifiOnly: false,
       );
       await client.ensureFolder(account, pair.remote);
+      final library = RemovableDevice(
+        await Directory('${root.path}/library').create(),
+      );
+      final cleanup = BackupController(
+        client: client,
+        access: library,
+        account: () => account,
+        journal: SyncJournal(
+          path: '${root.path}/cleanup.db',
+          factory: databaseFactoryFfi,
+        ),
+      );
+      try {
+        await cleanup.load();
+        await cleanup.add(
+          'Phone',
+          DeviceFolder.library(),
+          pair.remote,
+          wifiOnly: false,
+          removeAfterUpload: true,
+        );
+        final photo = image.encodeJpg(image.Image(width: 17, height: 23));
+        library.add('Camera/device.jpg', photo, id: 'device-image');
+        await cleanup.run(cleanup.pairs.single);
+        expect(cleanup.error, isNull);
+        expect(library.prompts, [1]);
+        expect(library.entries, isEmpty);
+        final backedUp = (await client.listFolder(account, [
+          ...pair.remote,
+          'Phone',
+          'Camera',
+        ])).children.single;
+        final copy = BytesBuilder();
+        await (await client.download(
+          account,
+          backedUp,
+        )).stream.forEach(copy.add);
+        expect(copy.takeBytes(), photo);
+      } finally {
+        await cleanup.journal.close();
+        cleanup.dispose();
+      }
       final disposable = [...pair.remote, 'delete-test'];
       await client.ensureFolder(account, disposable);
       for (final name in ['a.txt', 'b.txt', 'c.txt']) {

@@ -117,6 +117,7 @@ class RemovalResult {
     required this.bytes,
     required this.stopped,
     this.reason,
+    this.deviceDeclined = false,
   });
 
   final int removed;
@@ -125,6 +126,7 @@ class RemovalResult {
   /// Whether it ended before everything planned was removed.
   final bool stopped;
   final String? reason;
+  final bool deviceDeclined;
 }
 
 String _bare(String? etag) => (etag ?? '').replaceAll('"', '');
@@ -388,6 +390,97 @@ Future<String?> _checksumProblem(
 /// that a big album is not hundreds of prompts.
 const removalBatch = 200;
 
+/// Only actual uploads enter this queue. The caller holds the account run
+/// lock, and the normal trash path checks the source and server again before
+/// each native prompt. Never extend a selection to an older Live Photo part.
+Future<RemovalResult> trashUploaded({
+  required CloudBackend client,
+  required FolderAccess access,
+  required SyncJournal journal,
+  required Account session,
+  required FolderPair pair,
+  required bool Function() stopped,
+}) async {
+  if (!pair.removeAfterUpload ||
+      pair.folder.kind == DeviceSourceKind.folder ||
+      access is! RemovableAccess) {
+    throw StateError('This backup cannot remove device originals.');
+  }
+  final folders = <String, List<Receipt>>{};
+  for (final receipt in await journal.pendingCleanup(pair.id)) {
+    final parent = receipt.path.take(receipt.path.length - 1).toList();
+    folders.putIfAbsent(jsonEncode(parent), () => []).add(receipt);
+  }
+  int removed = 0, bytes = 0;
+  RemovalResult result({bool halted = false, String? reason}) => RemovalResult(
+    removed: removed,
+    bytes: bytes,
+    stopped: halted,
+    reason: reason,
+  );
+  if (folders.isEmpty || stopped()) return result(halted: stopped());
+  final token = pair.folder.token;
+  final root = await access.list(token, const []);
+  for (final group in folders.values) {
+    if (stopped()) return result(halted: true);
+    final parent = group.first.path.take(group.first.path.length - 1).toList();
+    final local = parent.isEmpty ? root : await access.list(token, parent);
+    final byName = {for (final r in group) r.path.last: r};
+    bool eligible(DeviceEntry e) {
+      final receipt = byName[e.name];
+      return receipt != null &&
+          receipt.version == e.version &&
+          receipt.cleanupId == (e.id ?? '') &&
+          receipt.fingerprint != null &&
+          !receipt.targetVersion.startsWith('metadata:');
+    }
+
+    final blocked = {
+      for (final entry in local)
+        if (entry.id != null && !eligible(entry)) entry.id,
+    };
+    final candidates = [
+      for (final e in local)
+        if (!e.directory && eligible(e) && !blocked.contains(e.id))
+          (path: [...parent, e.name], entry: e),
+    ];
+    if (candidates.isEmpty) continue;
+    final plan = await verify(
+      client: client,
+      journal: journal,
+      session: session,
+      pair: pair,
+      target: RemovalTarget(pair.name, parent, candidates.length, 0),
+      files: candidates,
+      cancelled: stopped,
+    );
+    if (plan.isEmpty) continue;
+    final outcome = await removeFromPhone(
+      client: client,
+      access: access,
+      remover: access as RemovableAccess,
+      journal: journal,
+      session: session,
+      pair: pair,
+      plan: plan,
+      shouldStop: stopped,
+      afterUpload: true,
+    );
+    removed += outcome.removed;
+    bytes += outcome.bytes;
+    if (outcome.stopped) {
+      return RemovalResult(
+        removed: removed,
+        bytes: bytes,
+        stopped: true,
+        reason: outcome.reason,
+        deviceDeclined: outcome.deviceDeclined,
+      );
+    }
+  }
+  return result();
+}
+
 /// Moves the removable files of [plan] to the phone's trash, a batch at a time.
 /// Each batch is checked against the server again just before the phone is
 /// asked, so what was true at planning time is not taken on trust. It stops
@@ -401,6 +494,7 @@ Future<RemovalResult> removeFromPhone({
   required Account session,
   required FolderPair pair,
   required RemovalPlan plan,
+  bool afterUpload = false,
   void Function(int removed, int total)? onProgress,
   bool Function()? shouldStop,
 }) async {
@@ -432,6 +526,10 @@ Future<RemovalResult> removeFromPhone({
       );
     }
     // Look again: the phone and the server may both have changed.
+    if (afterUpload && plan.target.path.isNotEmpty) {
+      // Native photo sources rebuild their album tree at the root.
+      await access.list(pair.folder.token, const []);
+    }
     final fresh = await access.list(pair.folder.token, plan.target.path);
     final byName = {for (final e in fresh) e.name: e};
     final ids = {
@@ -482,6 +580,7 @@ Future<RemovalResult> removeFromPhone({
     final gone = await remover.moveToTrash(pair.folder.token, [
       for (final f in checked.removable) (path: f.path, entry: f.entry),
     ]);
+    if (afterUpload) await journal.finishCleanup(pair.id, paths: gone);
     removed += gone.length;
     for (final f in checked.removable) {
       if (gone.any((p) => jsonEncode(p) == jsonEncode(f.path))) {
@@ -495,6 +594,7 @@ Future<RemovalResult> removeFromPhone({
         bytes: bytes,
         stopped: true,
         reason: 'Stopped: the phone did not remove the last batch.',
+        deviceDeclined: true,
       );
     }
   }

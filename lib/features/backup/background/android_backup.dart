@@ -148,7 +148,7 @@ class AndroidBackupScheduler implements BackupScheduler {
   static ForegroundServiceConfig _foreground(String pairId) =>
       ForegroundServiceConfig(
         notificationTitle: 'ncloud scheduled backup',
-        notificationText: 'Checking due folders · originals are never deleted',
+        notificationText: 'Checking folders due for backup',
         notificationChannelId: 'ncloud_scheduled_backup',
         notificationChannelName: 'Scheduled folder backups',
         notificationId: notificationId(pairId),

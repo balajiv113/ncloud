@@ -51,6 +51,12 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   bool _daily = false;
   bool _onNewPhotos = false;
   bool _wifiOnly = true;
+  bool _removeAfterUpload = false;
+  bool get _canTrash =>
+      widget.importKind == null &&
+      _source != null &&
+      _source!.kind != DeviceSourceKind.folder &&
+      sync.access is RemovableAccess;
   bool _trustNameSize = false;
   bool _busy = false;
   TimeOfDay _time = const TimeOfDay(hour: 14, minute: 0);
@@ -65,6 +71,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     _include = TextEditingController(text: pair?.rules.includeText ?? '');
     _exclude = TextEditingController(text: pair?.rules.excludeText ?? '');
     _wifiOnly = pair?.wifiOnly ?? true;
+    _removeAfterUpload = pair?.removeAfterUpload ?? false;
     _trustNameSize = pair?.trustNameSize ?? false;
     _daily = pair?.schedule != null;
     _onNewPhotos = pair?.schedule?.onNewPhotos ?? false;
@@ -268,6 +275,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       if (mounted) {
         setState(() {
           _source = selected;
+          _removeAfterUpload = false;
           _libraryPermission = permission;
         });
       }
@@ -318,6 +326,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       trustNameSize: _trustNameSize,
       rules: rules,
       replacing: _pair,
+      removeAfterUpload: _canTrash && _removeAfterUpload,
       schedule: schedule,
     );
     // A newly saved rule is appended by add(). Preview it before the first run.
@@ -505,6 +514,18 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               ? null
               : (value) => setState(() => _wifiOnly = value),
         ),
+        if (_canTrash)
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Remove from device after upload'),
+            subtitle: Text(
+              'After a successful backup, automatically move newly uploaded photos and videos, including favorites, to trash after verifying them on Nextcloud. Your phone may ask for confirmation.${sync.ios ? ' This also removes them from other albums and devices using iCloud Photos.' : ''}',
+            ),
+            value: _removeAfterUpload,
+            onChanged: _busy
+                ? null
+                : (value) => setState(() => _removeAfterUpload = value),
+          ),
         ExpansionTile(
           title: const Text('Advanced settings'),
           tilePadding: EdgeInsets.zero,

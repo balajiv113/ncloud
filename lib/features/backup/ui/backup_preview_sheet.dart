@@ -301,7 +301,9 @@ class _Body extends StatelessWidget {
         if (!p.isEmpty) ...[
           const SizedBox(height: 12),
           Text(
-            'Matching copies are skipped. Nothing is deleted from your phone or Nextcloud.',
+            pair.removeAfterUpload
+                ? 'Remove from device after upload is on. Newly uploaded originals go to device trash after verification. Files already on Nextcloud stay on your phone.'
+                : 'Matching copies are skipped. Nothing is deleted from your phone or Nextcloud.',
             style: theme.textTheme.bodySmall,
           ),
         ],

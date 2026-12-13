@@ -31,7 +31,7 @@ class SyncJournal {
       options: OpenDatabaseOptions(
         // Each engine must close only its own connection when a worker ends.
         singleInstance: false,
-        version: 3,
+        version: 4,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA busy_timeout=5000');
           await db.rawQuery('PRAGMA journal_mode=WAL');
@@ -39,6 +39,7 @@ class SyncJournal {
         onUpgrade: (db, oldVersion, _) async {
           if (oldVersion < 2) await _createScheduleTables(db);
           if (oldVersion < 3) await _addLedger(db);
+          if (oldVersion < 4) await _addCleanup(db);
         },
         onCreate: (db, _) async {
           await db.execute(
@@ -52,10 +53,14 @@ class SyncJournal {
             'target_version TEXT NOT NULL, PRIMARY KEY(pair,side,path))',
           );
           await _addLedger(db);
+          await _addCleanup(db);
         },
       ),
     );
   }
+
+  static Future<void> _addCleanup(Database db) =>
+      db.execute('ALTER TABLE receipts ADD COLUMN cleanup_id TEXT');
 
   /// Adds to the receipts and creates the failure list. Only ever adds: receipts
   /// are what stops a library being uploaded twice, so they are never dropped.
@@ -188,6 +193,14 @@ class SyncJournal {
       'account': pair.account,
       'payload': jsonEncode(pair.toJson()),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+    if (replacing != null && replacing.id == pair.id) {
+      await txn.update(
+        'receipts',
+        {'cleanup_id': null},
+        where: 'pair=? AND cleanup_id IS NOT NULL',
+        whereArgs: [pair.id],
+      );
+    }
     if (replacing != null && replacing.id != pair.id) {
       await txn.delete('run_state', where: 'pair=?', whereArgs: [replacing.id]);
       await txn.delete('receipts', where: 'pair=?', whereArgs: [replacing.id]);
@@ -261,9 +274,8 @@ class SyncJournal {
     await (await db).transaction((txn) async {
       final batch = txn.batch();
       for (final r in receipts) {
-        batch.insert(
-          'receipts',
-          _receiptRow(
+        batch.insert('receipts', {
+          ..._receiptRow(
             pair,
             r.path,
             r.version,
@@ -272,11 +284,55 @@ class SyncJournal {
             r.fingerprint,
             r.size,
           ),
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+          'cleanup_id': r.cleanupId,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  Future<List<Receipt>> pendingCleanup(String pair) async => [
+    for (final row in await (await db).query(
+      'receipts',
+      where: "pair=? AND side='local' AND cleanup_id IS NOT NULL",
+      whereArgs: [pair],
+    ))
+      Receipt.fromRow(row),
+  ];
+
+  Future<int> cleanupCount(String pair) async =>
+      Sqflite.firstIntValue(
+        await (await db).rawQuery(
+          "SELECT COUNT(*) FROM receipts WHERE pair=? AND side='local' AND cleanup_id IS NOT NULL",
+          [pair],
+        ),
+      ) ??
+      0;
+
+  Future<void> finishCleanup(
+    String pair, {
+    Iterable<List<String>>? paths,
+  }) async {
+    final database = await db;
+    if (paths == null) {
+      await database.update(
+        'receipts',
+        {'cleanup_id': null},
+        where: 'pair=? AND cleanup_id IS NOT NULL',
+        whereArgs: [pair],
+      );
+      return;
+    }
+    final batch = database.batch();
+    for (final path in paths) {
+      batch.update(
+        'receipts',
+        {'cleanup_id': null},
+        where: "pair=? AND side='local' AND path=?",
+        whereArgs: [pair, jsonEncode(path)],
+      );
+    }
+    await batch.commit(noResult: true);
   }
 
   /// The receipts for [paths], looked up in groups so a library of a hundred
@@ -509,6 +565,7 @@ class Receipt {
     required this.targetVersion,
     this.fingerprint,
     this.size,
+    this.cleanupId,
   });
 
   final List<String> path;
@@ -518,6 +575,10 @@ class Receipt {
   final String? fingerprint;
   final int? size;
 
+  /// Only set on actual uploads under an opted-in rule. Empty for sources
+  /// that identify originals by path and revision instead of an asset ID.
+  final String? cleanupId;
+
   factory Receipt.fromRow(Map<String, Object?> row) => Receipt(
     path: (jsonDecode(row['path'] as String) as List).cast<String>(),
     version: row['version'] as String,
@@ -525,6 +586,7 @@ class Receipt {
     targetVersion: row['target_version'] as String,
     fingerprint: row['fingerprint'] as String?,
     size: row['size'] as int?,
+    cleanupId: row['cleanup_id'] as String?,
   );
 }
 

@@ -65,3 +65,10 @@ and only appears as a source in backup rules.
    and lives in memory. iOS limits execution while the app is backgrounded.
    Removal requires confirmation and a fresh check of each batch before the
    system trash prompt.
+5. **Remove from device after upload** is off by default. Enable it separately
+   for an Android gallery or iOS Photos backup. Only newly uploaded originals
+   (including favorites) are eligible after a successful run. nCloud verifies
+   the upload receipts and current phone files before sending them to system
+   trash, without an extra review screen. Background runs wait for the app to
+   return to the foreground for any required device confirmations. Declining
+   leaves the remaining files on the device.

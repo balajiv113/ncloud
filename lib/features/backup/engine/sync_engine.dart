@@ -819,7 +819,14 @@ class _Uploader {
                 'The server did not supply a file revision. Sync stopped safely.',
               );
             }
-            await _record(item, target, '$etag|$size', fingerprint, size);
+            await _record(
+              item,
+              target,
+              '$etag|$size',
+              fingerprint,
+              size,
+              uploaded: true,
+            );
             _finishRow(item);
             _progress.uploaded(size, engine._clock());
             limit.sent(size);
@@ -929,7 +936,14 @@ class _Uploader {
           'The server did not supply a file revision. Sync stopped safely.',
         );
       }
-      await _record(item, before.target, '$next|$size', fingerprint, size);
+      await _record(
+        item,
+        before.target,
+        '$next|$size',
+        fingerprint,
+        size,
+        uploaded: true,
+      );
       _finishRow(item);
       _progress.uploaded(size, engine._clock());
       limit.sent(size);
@@ -1326,14 +1340,21 @@ class _Uploader {
     List<String> target,
     String version,
     String? fingerprint,
-    int size,
-  ) async {
+    int size, {
+    bool uploaded = false,
+  }) async {
     _pending.add(
       Receipt(
         path: item.path,
         version: item.entry.version,
         target: target,
         targetVersion: version,
+        cleanupId:
+            uploaded &&
+                pair.removeAfterUpload &&
+                pair.folder.kind != DeviceSourceKind.folder
+            ? item.entry.id ?? ''
+            : null,
         fingerprint: fingerprint,
         size: size,
       ),
