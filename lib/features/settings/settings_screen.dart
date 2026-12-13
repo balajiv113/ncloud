@@ -12,6 +12,7 @@ import '../account/login_screen.dart';
 import '../../diagnostics.dart';
 import '../backup/ui/folder_backup_screen.dart';
 import '../phone/phone_photos_tile.dart';
+import 'privacy_screen.dart';
 import '../../core/ui/messages.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -179,6 +180,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
+          const AboutNcloud(),
           if (controller.error case final error?)
             MessageCard(message: error, isError: true),
           const SizedBox(height: 24),

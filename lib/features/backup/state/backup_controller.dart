@@ -87,6 +87,33 @@ class BackupController extends ChangeNotifier {
   Completer<void>? _preparing;
   String? importStatus;
   int importDone = 0, importTotal = 0;
+  PreparedImport? _preparingSource;
+  bool cancellingImport = false;
+  DateTime? _extractStarted;
+  Duration? get importRemaining {
+    if (importDone <= 0 ||
+        _extractStarted == null ||
+        importDone >= importTotal) {
+      return null;
+    }
+    final elapsed = DateTime.now().difference(_extractStarted!);
+    return elapsed.inSeconds < 2
+        ? null
+        : Duration(
+            seconds:
+                (elapsed.inSeconds * (importTotal - importDone) / importDone)
+                    .ceil(),
+          );
+  }
+
+  Future<void> cancelImport() async {
+    final source = _preparingSource;
+    if (source == null || cancellingImport) return;
+    cancellingImport = true;
+    _notify();
+    await source.cancel();
+  }
+
   final Account? Function() account;
 
   /// Finds a signed-in account by its key, so a rule can run for an account
@@ -356,6 +383,18 @@ class BackupController extends ChangeNotifier {
     var operation = 'read saved folder settings';
     try {
       final saved = await journal.pairs(syncAccount(session));
+      if (_preparing == null &&
+          (importBase != null || Platform.isAndroid || Platform.isIOS)) {
+        try {
+          await PreparedImport.recover(
+            importBase,
+            (id) async =>
+                _preparingSource?.id == id || await journal.pair(id) != null,
+          );
+        } on Exception {
+          /* Optional cleanup must not block backup setup. */
+        }
+      }
       if (syncAccount(session) != _accountKey ||
           _disposed ||
           generation != _sessionGeneration) {
@@ -369,6 +408,10 @@ class BackupController extends ChangeNotifier {
       for (final pair in pairs) {
         operation = 'read saved backup results';
         results[pair.id] = await journal.state(pair.id);
+        if (PreparedImport.matches(pair) &&
+            results[pair.id]?['status'] == 'success') {
+          await _releaseImport(pair);
+        }
         operation = 'register backup schedules';
         await _register(pair);
       }
@@ -571,13 +614,9 @@ class BackupController extends ChangeNotifier {
       throw const FormatException('Select a flat import.');
     }
     final source = PreparedImport(pair.id, base: importBase);
-    final local = await source.list(pair.folder.token, const []);
-    final receipts = await journal.receiptsFor(
+    final receipts = (await journal.importReceipts(
       pair.id,
-      local
-          .where((f) => !f.directory && !f.name.toLowerCase().endsWith('.xmp'))
-          .map((f) => [f.name]),
-    );
+    )).where((r) => !r.path.last.toLowerCase().endsWith('.xmp')).toList();
     final uncertain = await source.uncertainDates();
     final listing = await client.listFolder(session, pair.cloudRoot);
     _sessionFor(pair);
@@ -587,7 +626,7 @@ class BackupController extends ChangeNotifier {
     String day(DateTime? date) =>
         date?.toLocal().toIso8601String().substring(0, 10) ?? 'unknown';
     final today = day(DateTime.now());
-    for (final receipt in receipts.values) {
+    for (final receipt in receipts) {
       final name = receipt.path.last;
       final path = [...pair.cloudRoot, ...receipt.target];
       final file = remote[path.map(Uri.encodeComponent).join('/')];
@@ -633,7 +672,7 @@ class BackupController extends ChangeNotifier {
     final generation = _sessionGeneration;
     final done = _preparing = Completer<void>();
     final id = newBackupId();
-    final prepared = PreparedImport(id, base: importBase);
+    final prepared = _preparingSource = PreparedImport(id, base: importBase);
     var created = false;
     importStatus = 'Preparing ${kind.label} locally';
     importDone = importTotal = 0;
@@ -641,11 +680,14 @@ class BackupController extends ChangeNotifier {
     try {
       final report = await prepared.prepare(kind, paths, (count, total) {
         if (_preparing != done || _disposed) return;
+        _extractStarted ??= DateTime.now();
         importDone = count;
         importTotal = total;
         _notify();
       });
       created = true;
+      if (cancellingImport) throw const FormatException('Import cancelled.');
+      _preparingSource = null;
       if (_disposed ||
           generation != _sessionGeneration ||
           _accountKey != owner) {
@@ -668,6 +710,8 @@ class BackupController extends ChangeNotifier {
       );
       final summary = [
         '${report.files} media files prepared locally',
+        if (report.duplicates > 0)
+          '${report.duplicates} identical album copies skipped',
         if (kind == ExportKind.snapchat) ...[
           if (report.memories == 0)
             'No Snapchat history records found. Select the ZIP containing json/memories_history.json or the JSON file together with all media ZIPs.'
@@ -696,6 +740,7 @@ class BackupController extends ChangeNotifier {
       await journal.save(pair);
       try {
         await journal.writeState(id, state);
+        await File('${(await prepared.directory()).path}/.preparing').delete();
       } catch (_) {
         await journal.forget(id);
         rethrow;
@@ -707,6 +752,9 @@ class BackupController extends ChangeNotifier {
       if (created) await prepared.clearStaging();
       rethrow;
     } finally {
+      _preparingSource = null;
+      _extractStarted = null;
+      cancellingImport = false;
       _preparing = null;
       importStatus = null;
       done.complete();
@@ -907,7 +955,7 @@ class BackupController extends ChangeNotifier {
   Future<void> runAll() {
     if (busy || _disposed) return Future<void>.value();
     _stopBatch = false;
-    final selected = List.of(pairs);
+    final selected = pairs.where((p) => !p.oneTime).toList();
     queuedIds.addAll(selected.map((pair) => pair.id));
     final generation = _sessionGeneration;
     final task = _batch = Future<void>(() async {
@@ -1299,6 +1347,7 @@ class BackupController extends ChangeNotifier {
   /// twice; files missing from it are uploaded. For when the server folder was
   /// emptied or restored, since a backup trusts what it has recorded.
   Future<void> backUpAgain(FolderPair pair) async {
+    if (pair.oneTime) return;
     await journal.resetReceipts(pair.id);
     await run(pair);
   }
@@ -1402,8 +1451,17 @@ class BackupController extends ChangeNotifier {
     }
   }
 
+  Future<void> _releaseImport(FolderPair pair) async {
+    try {
+      await PreparedImport(pair.id, base: importBase).releaseMedia();
+    } on FileSystemException {
+      results[pair.id]?['releaseFailed'] = true;
+    }
+  }
+
   /// Runs one pair now, in the foreground.
   Future<void> run(FolderPair pair) async {
+    if (pair.oneTime && results[pair.id]?['status'] == 'success') return;
     if (_running != null ||
         _trashing != null ||
         checkingCleanup ||
@@ -1442,6 +1500,10 @@ class BackupController extends ChangeNotifier {
       final result = await runner.run(session, pair);
       if (result.state != null) {
         results[pair.id] = result.state!;
+        if (PreparedImport.matches(pair) &&
+            result.state!['status'] == 'success') {
+          await _releaseImport(pair);
+        }
         if (!runner.stopRequested) await _cleanupAfterSuccess(pair);
       } else if (runner.error != null) {
         results[pair.id] = {'status': 'error', 'error': runner.error};

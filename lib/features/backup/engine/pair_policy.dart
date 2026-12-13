@@ -50,6 +50,7 @@ void validatePair({
   final cloudRoot = [...remote, folder.name];
   final clashes = existing.any(
     (pair) =>
+        !pair.oneTime &&
         pair.id != replacing?.id &&
         (pair.folder.identity == folder.identity ||
             _contains(pair.cloudRoot, cloudRoot) ||

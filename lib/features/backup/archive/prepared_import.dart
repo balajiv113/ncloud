@@ -13,6 +13,7 @@ import 'takeout_archive.dart';
 
 typedef ImportReport = ({
   int files,
+  int duplicates,
   int dates,
   int locations,
   int companions,
@@ -31,7 +32,7 @@ class PreparedImport implements FolderAccess {
   final FolderAccess? device;
   final String id;
   final Directory? base;
-  static const prefix = 'prepared-import:';
+  static const prefix = FolderPair.importPrefix;
   static bool matches(FolderPair pair) =>
       pair.folder.token == '$prefix${pair.id}' &&
       RegExp(r'^[a-f0-9]{32}$').hasMatch(pair.id);
@@ -58,12 +59,44 @@ class PreparedImport implements FolderAccess {
       if (value case (final int done, final int total)) onProgress(done, total);
     });
     try {
+      await File('${dir.path}/.preparing').create();
       return await _background(kind, paths, dir.path, messages.sendPort);
     } on Object {
       await clearStaging();
       rethrow;
     } finally {
       messages.close();
+    }
+  }
+
+  Future<void> cancel() async {
+    final dir = await directory();
+    if (await dir.exists()) await File('${dir.path}/.cancel').create();
+  }
+
+  Future<void> releaseMedia() async {
+    final dir = await directory();
+    final files = Directory('${dir.path}/files');
+    if (await files.exists()) await files.delete(recursive: true);
+  }
+
+  /// Clean up only unfinished workspaces without a saved rule. Never remove
+  /// an active, paused or retryable import, including another account's.
+  static Future<void> recover(
+    Directory? base,
+    Future<bool> Function(String) saved,
+  ) async {
+    final parent = base ?? await getApplicationSupportDirectory();
+    final root = Directory('${parent.path}/media-imports');
+    if (!await root.exists()) return;
+    await for (final dir in root.list(followLinks: false)) {
+      if (dir is! Directory) continue;
+      final id = dir.path.split('/').last;
+      if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) continue;
+      final marker = File('${dir.path}/.preparing');
+      if (await marker.exists() && !await saved(id)) {
+        await dir.delete(recursive: true);
+      }
     }
   }
 
@@ -94,12 +127,19 @@ class PreparedImport implements FolderAccess {
     final inputs = <InputFileStream>[];
     final media = <({ArchiveFile entry, String path})>[];
     final index = ExportIndex(kind);
+    final cancel = File('$destination/.cancel');
+    void check() {
+      if (cancel.existsSync()) throw const FormatException('Import cancelled.');
+    }
+
     void scan(File zip) {
+      check();
       final input = InputFileStream(zip.path);
       inputs.add(input);
       final entries = <ArchiveFile>[];
       ZipDecoder().decodeStream(input, verify: true, callback: entries.add);
       for (final entry in entries) {
+        check();
         if (!entry.isFile || entry.isSymbolicLink || entry.size == 0) continue;
         final parts = _parts(entry.name);
         if (parts.any((part) => part.startsWith('.') || part == '__MACOSX')) {
@@ -160,6 +200,7 @@ class PreparedImport implements FolderAccess {
         index.matchGoogleStems(media.map((item) => item.path));
       }
       int files = 0, dates = 0, locations = 0, companions = 0, unmatched = 0;
+      var duplicates = 0;
       final reviewDates = <String>[];
       final today = DateTime.now();
       var datedToday = 0;
@@ -189,6 +230,7 @@ class PreparedImport implements FolderAccess {
         }
       }
       void prepare(ArchiveFile entry, String path) {
+        check();
         final parts = _parts(path);
         // Match sidecars using the full export path before flattening.
         // An overlay PNG may belong to a video. Use its paired main file's
@@ -246,6 +288,7 @@ class PreparedImport implements FolderAccess {
                   xmp &&
               _identicalFiles(other, target)) {
             target.deleteSync();
+            duplicates++;
             return;
           }
         }
@@ -279,6 +322,7 @@ class PreparedImport implements FolderAccess {
 
       var done = 0;
       for (final (entry: entry, path: path) in media) {
+        check();
         if (path.toLowerCase().endsWith('.zip')) {
           // A Memories export can have one nested ZIP per snap. Keep only
           // one open at a time, even for libraries with thousands of snaps.
@@ -333,6 +377,7 @@ class PreparedImport implements FolderAccess {
       }
       return (
         files: files,
+        duplicates: duplicates,
         reviewDates: reviewDates.length,
         datedToday: datedToday,
         memories: index.memories,

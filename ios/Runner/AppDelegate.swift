@@ -120,6 +120,16 @@ import workmanager_apple
       // The whole photo library as one list, answered the way Android answers it,
       // so the app shows the phone's photos the same on both.
       switch call.method {
+      case "importFreeBytes":
+        let info = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
+        result(info?[.systemFreeSize] as? NSNumber)
+        return
+      case "appVersion":
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        result("\(version) (\(build))")
+        return
       case "beginCleanupCheck":
         endCleanupCheck()
         cleanupTask = UIApplication.shared.beginBackgroundTask(withName: "Verify backed-up originals") { [weak self] in

@@ -481,8 +481,9 @@ void main() {
           expect(tags.exifIfd[0x9003].toString(), '2023:11:14 22:13:20');
           expect(tags.gpsIfd.gpsLongitudeRef, 'W');
           expect(tags.gpsIfd[2]!.toDouble(1), 30);
-          await imports.run(rule);
-          expect(imports.progress.alreadyBackedUp, 1);
+          final finished = imports.results[rule.id]!['finished'];
+          await imports.runAll();
+          expect(imports.results[rule.id]!['finished'], finished);
         }
       } finally {
         await imports.journal.close();

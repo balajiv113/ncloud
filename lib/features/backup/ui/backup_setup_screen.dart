@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
 import '../archive/export_metadata.dart';
+import '../archive/export_selection.dart';
+import 'backup_status.dart';
 import '../state/backup_controller.dart';
 import '../../../core/ui/messages.dart' show showError;
 import '../../../shared/ui/folder_picker.dart' show chooseFolder;
@@ -15,6 +17,8 @@ import 'album_exclude_sheet.dart';
 import 'album_folders_sheet.dart';
 
 typedef ImportOptions = ({
+  ExportKind kind,
+  List<String> paths,
   List<String> destination,
   bool wifiOnly,
   bool trustNameSize,
@@ -27,10 +31,10 @@ class BackupSetupScreen extends StatefulWidget {
     required this.controller,
     this.pair,
     this.suggestedAlbum,
-    this.importKind,
+    this.pickExport = pickPhotoExport,
   });
   final String? suggestedAlbum;
-  final ExportKind? importKind;
+  final Future<ExportSelection?> Function() pickExport;
   final AppController controller;
   final FolderPair? pair;
 
@@ -43,6 +47,10 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   late final TextEditingController _include;
   late final TextEditingController _exclude;
   DeviceFolder? _source;
+  ExportSelection? _export;
+  ExportKind? _kind;
+  bool get _lowSpace =>
+      _export?.available != null && _export!.available! < _export!.bytes;
 
   /// How much of the photo library may be read, when the source is the library.
   LibraryPermission? _libraryPermission;
@@ -53,7 +61,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   bool _wifiOnly = true;
   bool _removeAfterUpload = false;
   bool get _canTrash =>
-      widget.importKind == null &&
+      _export == null &&
       _source != null &&
       _source!.kind != DeviceSourceKind.folder &&
       sync.access is RemovableAccess;
@@ -209,6 +217,96 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   Future<void> _pick() => _perform(() async {
     DeviceFolder? selected;
+    final library = !sync.ios && await sync.libraryPermission() != null;
+    if (!mounted) return;
+    final choice = (_pair != null && (sync.ios || !library))
+        ? 'device'
+        : await showModalBottomSheet<String>(
+            context: context,
+            showDragHandle: true,
+            isScrollControlled: true,
+            builder: (context) => SafeArea(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (library)
+                      ListTile(
+                        leading: const Icon(Icons.photo_library_outlined),
+                        title: const Text('All photos & videos'),
+                        subtitle: const Text(
+                          'Everything in your phone’s gallery, by its own folders',
+                        ),
+                        onTap: () => Navigator.pop(context, 'library'),
+                      ),
+                    ListTile(
+                      leading: Icon(
+                        sync.ios
+                            ? Icons.collections_outlined
+                            : Icons.folder_outlined,
+                      ),
+                      title: Text(sync.ios ? 'Photos album' : 'A folder'),
+                      subtitle: Text(
+                        sync.ios
+                            ? 'Camera Roll or a specific album'
+                            : 'Any folder, such as Documents',
+                      ),
+                      onTap: () => Navigator.pop(context, 'device'),
+                    ),
+                    if (_pair == null)
+                      ListTile(
+                        leading: const Icon(Icons.archive_outlined),
+                        title: const Text('Photo export'),
+                        subtitle: const Text(
+                          'Google Photos or Snapchat Memories · One-time import. Select all ZIP parts together, including the JSON metadata.',
+                        ),
+                        onTap: () => Navigator.pop(context, 'export'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+    if (!mounted || choice == null) return;
+    if (choice == 'export') {
+      final selection = await widget.pickExport();
+      if (!mounted || selection == null) return;
+      final kind =
+          selection.kind ??
+          await showModalBottomSheet<ExportKind>(
+            context: context,
+            showDragHandle: true,
+            builder: (context) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const ListTile(
+                    title: Text('Which service created this export?'),
+                    subtitle: Text(
+                      'We couldn’t identify these files automatically.',
+                    ),
+                  ),
+                  for (final source in ExportKind.values)
+                    ListTile(
+                      title: Text(source.label),
+                      onTap: () => Navigator.pop(context, source),
+                    ),
+                ],
+              ),
+            ),
+          );
+      if (!mounted || kind == null) return;
+      setState(() {
+        _source = null;
+        _libraryPermission = null;
+        _export = selection;
+        _kind = kind;
+        _daily = false;
+        _onNewPhotos = false;
+        _removeAfterUpload = false;
+      });
+      return;
+    }
     if (sync.ios) {
       final albums = await sync.photoAlbums();
       if (!mounted) return;
@@ -233,38 +331,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 ),
         ),
       );
-    } else if (await sync.libraryPermission() != null) {
-      if (!mounted) return;
-      final choice = await showModalBottomSheet<String>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined),
-                title: const Text('All photos & videos'),
-                subtitle: const Text(
-                  'Everything in your phone\'s gallery, by its own folders',
-                ),
-                onTap: () => Navigator.pop(context, 'library'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: const Text('A folder'),
-                subtitle: const Text('Any folder, such as Documents'),
-                onTap: () => Navigator.pop(context, 'folder'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (choice == 'library') {
-        selected = await sync.chooseLibrary();
-      } else if (choice == 'folder') {
-        selected = await sync.access.pick();
-      }
+    } else if (choice == 'library') {
+      selected = await sync.chooseLibrary();
     } else {
       selected = await sync.access.pick();
     }
@@ -275,6 +343,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
       if (mounted) {
         setState(() {
           _source = selected;
+          _export = null;
+          _kind = null;
           _removeAfterUpload = false;
           _libraryPermission = permission;
         });
@@ -301,8 +371,10 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
 
   Future<void> _save() => _perform(() async {
     final rules = SyncRules.patterns(_include.text, _exclude.text);
-    if (widget.importKind != null) {
+    if (_export != null) {
       Navigator.pop<ImportOptions>(context, (
+        kind: _kind!,
+        paths: _export!.paths,
         destination: _destination!,
         wifiOnly: _wifiOnly,
         trustNameSize: _trustNameSize,
@@ -347,33 +419,38 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
           onPressed:
               _busy ||
                   _destination == null ||
-                  (widget.importKind == null &&
+                  _lowSpace ||
+                  (_export == null &&
                       (_source == null ||
                           (sync.ios &&
                               _source!.kind != DeviceSourceKind.photoAlbum)))
               ? null
               : _save,
-          child: const Text('Save'),
+          child: Text(_export == null ? 'Save' : 'Prepare'),
         ),
       ],
     ),
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        if (widget.suggestedAlbum != null && _source == null)
+        if (widget.suggestedAlbum != null && _source == null && _export == null)
           Text('Choose ${widget.suggestedAlbum} to back up just this album.'),
-        if (widget.importKind case final kind?)
+        if (_export case final selection?)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text('${kind.label} import'),
-            subtitle: const Text(
-              'Photos and videos go directly into the folder you choose. Year and album folders are removed. Different files with the same name get a number.',
+            title: Text('${_kind!.label} import'),
+            subtitle: Text(
+              'One-time · ${selection.paths.length} selected · About ${formatSize(selection.bytes)} to unpack${selection.available == null ? '' : ' · ${formatSize(selection.available!)} free'}\n${_lowSpace ? 'Free up space or select a smaller export.' : 'Dates and locations are restored locally. All files go directly into the chosen folder, without year or album folders.'}',
             ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _busy ? null : _pick,
           )
         else
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(sync.ios ? 'Photos album' : 'What to back up'),
+            title: Text(
+              sync.ios && _pair != null ? 'Photos album' : 'What to back up',
+            ),
             subtitle: Text(
               _source == null ? 'Choose source' : _sourceLabel(_source!),
             ),
@@ -451,7 +528,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 }),
         ),
         const Divider(height: 24),
-        if (widget.importKind == null && sync.scheduler.supported) ...[
+        if (_export == null && sync.scheduler.supported) ...[
           const SizedBox(height: 20),
           DropdownButtonFormField<bool>(
             initialValue: _daily,

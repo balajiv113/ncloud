@@ -54,7 +54,9 @@ class _BackupPreviewSheetState extends State<BackupPreviewSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                 child: Text(
-                  'Back up ${widget.pair.name}',
+                  widget.pair.oneTime
+                      ? 'Import ${widget.pair.name}'
+                      : 'Back up ${widget.pair.name}',
                   style: theme.textTheme.titleLarge,
                 ),
               ),
@@ -110,8 +112,12 @@ class _BackupPreviewSheetState extends State<BackupPreviewSheet> {
                               : null,
                           child: Text(
                             snapshot.hasData && snapshot.data!.isEmpty
-                                ? 'Nothing to back up'
-                                : 'Start backup',
+                                ? (widget.pair.oneTime
+                                      ? 'Nothing to import'
+                                      : 'Nothing to back up')
+                                : (widget.pair.oneTime
+                                      ? 'Start import'
+                                      : 'Start backup'),
                           ),
                         ),
                       ),

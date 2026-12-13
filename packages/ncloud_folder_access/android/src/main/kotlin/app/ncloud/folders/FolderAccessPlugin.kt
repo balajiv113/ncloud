@@ -81,6 +81,13 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
             when (folderRoute(call.method, activity != null)) {
+                "importFreeBytes" -> result.success(context.filesDir.usableSpace)
+                "appVersion" -> {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    @Suppress("DEPRECATION")
+                    val build = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                    result.success("${info.versionName} ($build)")
+                }
                 "pick" -> {
                     if (picker != null) {
                         result.error("busy", "A folder picker is already open.", null)

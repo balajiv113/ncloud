@@ -1,0 +1,28 @@
+nCloud privacy policy
+Effective December 13, 2026
+
+Where your data goes
+
+nCloud is a client for the Nextcloud server you choose. It has no separate nCloud account or developer-operated storage service. It does not include advertising, tracking or automatic analytics. The developer does not receive your library or sign-in details when you use the app.
+
+Signing in and using Nextcloud
+
+nCloud connects directly to your server. Your server processes sign-in requests, file names and content, metadata, searches and changes you make. The server can see your IP address and requests. Server retention, access, trash and sharing policies are controlled by your server operator. Links you create and files you share can be accessed by their recipients according to the settings you choose.
+
+Photos, videos and imports
+
+nCloud uses the photo and folder access you grant to display originals, identify backup status, and upload the items covered by your backup rules. You can change photo permissions in device settings. Scheduled backups may run when the app is not open. Uploads can include embedded information such as capture dates and GPS coordinates. Photo export archives are prepared on your device. Their JSON and ZIP files are not uploaded as part of the import. The app checks available space locally to prepare imports.
+
+Originals stay on the device by default. You can choose to remove verified uploads, including automatically for an enabled photo backup. System trash and cloud photo synchronization may affect other devices. Deleting a server original is a separate action.
+
+Maps
+
+When you use the map, map tiles load from tile.openstreetmap.org. Requests reveal your IP address and the area being viewed to the tile service. nCloud does not send your photos or Nextcloud login to the tile service. See https://osmfoundation.org/wiki/Privacy_Policy for its privacy policy.
+
+Storage and removal
+
+nCloud stores login information in platform secure storage. Local app data can include library metadata, thumbnails, preferences, backup history, import reports and saved offline copies. Temporary media for incomplete imports stays available for retries. Successful imports release the working media copies. You can clear previews, remove an import or sign out to clear the account’s local data. Signing out does not remove the original archive, files you exported to other apps, or files on your server. You can revoke the app password in Nextcloud security settings.
+
+Support
+
+Support diagnostics are kept in memory for the current session. Nothing is sent automatically. You decide whether to copy and share a diagnostic summary. For questions about the app, use the developer contact on the store listing or the support channel that supplied your build. For questions about data stored on Nextcloud, contact your server operator.

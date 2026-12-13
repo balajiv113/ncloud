@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      build_bundle:
+        description: Also validate an unsigned Android App Bundle
+        type: boolean
+        default: false
       build_ios:
         description: Also build the optional unsigned iOS device release
         type: boolean
@@ -157,6 +161,18 @@ jobs:
           name: ncloud-android
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+      - name: Validate Android store bundle packaging
+        if: github.event_name == 'workflow_dispatch' && inputs.build_bundle
+        run: |
+          flutter build appbundle --release --no-pub --build-number=${{ github.run_number }}
+          unzip -tq build/app/outputs/bundle/release/app-release.aab
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.build_bundle
+        with:
+          name: ncloud-android-unsigned-bundle
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -263,7 +279,7 @@ jobs:
           gh release create "v0.5.5-preview.${{ github.run_number }}" ncloud-android.apk \
             --target "${{ github.sha }}" --prerelease \
             --title "ncloud Android preview #${{ github.run_number }}" \
-            --notes "ncloud 0.5.5 preview: Folder backup uses one compact setup for Android device folders and iOS Photos albums, with include/exclude glob patterns, manual or best-effort daily schedules, individual backup and Back up all/Pause all controls. Removing a backup only removes its settings and history. Manual pair storage is independent of background scheduling. No device or cloud originals are deleted or overwritten; per-file receipts preserve confirmed progress and interrupted originals restart in full. Source folders and subfolders are preserved. Updates reuse the cached development signer. This Android APK is not an iOS installer."
+            --notes "Android preview for testing. Use Add backup to choose a device source or a one-time Google Photos or Snapchat export. Repeat schedules apply only to device backups. Device originals stay by default; eligible photo backups can opt into system trash after verified uploads. Editing a backed-up file may update its Nextcloud copy. This APK uses a development signer, not a production store signature."
 
   ios:
     runs-on: macos-26
@@ -293,6 +309,7 @@ jobs:
           key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-26.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
       - name: Configure simulator fixture and install pods
         run: |
+          plutil -lint ios/Runner/PrivacyInfo.xcprivacy
           flutter build ios --simulator --debug --config-only --no-pub \
             --target integration_test/mobile_test.dart
           cd ios

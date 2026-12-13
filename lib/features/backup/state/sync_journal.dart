@@ -291,6 +291,15 @@ class SyncJournal {
     });
   }
 
+  Future<List<Receipt>> importReceipts(String pair) async => [
+    for (final row in await (await db).query(
+      'receipts',
+      where: "pair=? AND side='local'",
+      whereArgs: [pair],
+    ))
+      Receipt.fromRow(row),
+  ];
+
   Future<List<Receipt>> pendingCleanup(String pair) async => [
     for (final row in await (await db).query(
       'receipts',

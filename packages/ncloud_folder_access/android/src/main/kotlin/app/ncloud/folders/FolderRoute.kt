@@ -3,6 +3,7 @@ package app.ncloud.folders
 internal fun folderRoute(method: String, hasActivity: Boolean): String = when (method) {
     "pick" -> if (hasActivity) "pick" else "headless_picker"
     "conditions" -> "conditions"
+    "importFreeBytes", "appVersion" -> method
     "workerNotification" -> "workerNotification"
     "backupNotification" -> "backupNotification"
     "mediaAccess" -> "mediaAccess"

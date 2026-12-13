@@ -152,6 +152,80 @@ void main() {
   tearDown(() => app.dispose());
 
   testWidgets(
+    'completed imports have history but no scheduling, run or repeat actions',
+    (tester) async {
+      setup();
+      final id = '1' * 32;
+      final token = '${FolderPair.importPrefix}$id';
+      final imported = FolderPair(
+        id: id,
+        account: syncAccount(fixtures.account),
+        name: 'Snapchat',
+        folder: DeviceFolder(token, 'Snapchat', token),
+        remote: const ['Trips'],
+        directDestination: true,
+        lastRun: DateTime(2026),
+      );
+      sync.pairs = [imported, savedPair('Camera')];
+      sync.results[id] = {'status': 'success', 'transferred': 4, 'found': 4};
+      await tester.pumpWidget(
+        MaterialApp(home: FolderBackupScreen(controller: app)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('One-time import · Complete'), findsOneWidget);
+      expect(find.text('Back up'), findsOneWidget);
+      expect(find.text('Back up all'), findsNothing);
+      await tester.tap(find.byTooltip('More for Snapchat'));
+      await tester.pumpAndSettle();
+      expect(find.text('Check uploaded dates'), findsOneWidget);
+      expect(find.text('Back up again'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'insufficient free space blocks preparation and selecting a device source restores scheduling',
+    (tester) async {
+      setup();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BackupSetupScreen(
+            controller: app,
+            pickExport: () async => (
+              kind: ExportKind.googlePhotos,
+              paths: ['takeout.zip'],
+              bytes: 2000,
+              available: 200,
+            ),
+          ),
+        ),
+      );
+      Future<void> choose(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await choose('Cloud destination');
+      await choose('Use this folder');
+      await choose('What to back up');
+      await choose('Photo export');
+      expect(find.textContaining('Free up space'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Prepare'))
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('Schedule'), findsNothing);
+      await choose('Google Photos import');
+      await choose('A folder');
+      expect(find.text('Schedule'), findsOneWidget);
+      expect(find.text('Manual'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'import setup requires a destination and returns the selected backup options on iOS',
     (tester) async {
       setup(ios: true);
@@ -166,7 +240,12 @@ void main() {
                     MaterialPageRoute(
                       builder: (_) => BackupSetupScreen(
                         controller: app,
-                        importKind: ExportKind.snapchat,
+                        pickExport: () async => (
+                          kind: ExportKind.snapchat,
+                          paths: ['media.zip', 'history.zip'],
+                          bytes: 900,
+                          available: 1000,
+                        ),
                       ),
                     ),
                   );
@@ -179,10 +258,16 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('What to back up'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Photo export'));
+      await tester.pumpAndSettle();
       expect(find.text('Snapchat import'), findsOneWidget);
+      expect(find.text('Schedule'), findsNothing);
+      expect(picker.albumLists, 0);
       expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Prepare'))
             .onPressed,
         isNull,
       );
@@ -195,8 +280,10 @@ void main() {
       await tester.tap(find.text('Advanced settings'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, '*.jpg');
-      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Prepare'));
       await tester.pumpAndSettle();
+      expect(options!.kind, ExportKind.snapchat);
+      expect(options!.paths, ['media.zip', 'history.zip']);
       expect(options!.destination, isEmpty);
       expect(options!.wifiOnly, isFalse);
       expect(options!.rules.includeText, '*.jpg');
@@ -213,10 +300,12 @@ void main() {
         MaterialApp(home: FolderBackupScreen(controller: app)),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Import photos and videos'));
+      expect(find.byTooltip('Import photos and videos'), findsNothing);
+      await tester.tap(find.byTooltip('Add backup'));
       await tester.pumpAndSettle();
-      expect(find.text('Snapchat'), findsOneWidget);
-      expect(find.text('Google Photos'), findsOneWidget);
+      await tester.tap(find.text('What to back up'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Google Photos or Snapchat'), findsOneWidget);
       expect(sync.pairs, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -236,6 +325,7 @@ void main() {
         'Set up backup',
         'Add backup',
         'What to back up',
+        'A folder',
         'Cloud destination',
         'Use this folder',
         'Save',
@@ -366,6 +456,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('What to back up'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A folder'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cloud destination'));
       await tester.pumpAndSettle();

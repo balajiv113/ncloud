@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import '../archive/export_metadata.dart';
 import '../archive/prepared_import.dart';
 
 import '../../../app/app_controller.dart';
@@ -69,74 +67,11 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     super.dispose();
   }
 
-  Future<void> _importExport() async {
-    final kind = await showModalBottomSheet<ExportKind>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Import photos and videos',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              for (final source in ExportKind.values)
-                ListTile(
-                  leading: Icon(
-                    source == ExportKind.googlePhotos
-                        ? Icons.photo_library_outlined
-                        : Icons.camera_alt_outlined,
-                  ),
-                  title: Text(source.label),
-                  subtitle: Text(
-                    source == ExportKind.googlePhotos
-                        ? 'Choose your Google Takeout ZIP files together, including the JSON sidecars.'
-                        : 'Select all original Memories ZIPs together, including the part with json/memories_history.json. You can also select the JSON alongside the ZIPs. Download links alone are not enough.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(context, source),
-                ),
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'Files are unpacked locally before you review the backup. Allow space for the extracted media. Capture dates and locations will be included when available. Removing the rule frees its prepared copies.',
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (kind == null || !mounted) return;
+  Future<void> _importExport(ImportOptions options) async {
     try {
-      final picked = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: kind == ExportKind.snapchat
-            ? const ['zip', 'json']
-            : const ['zip'],
-      );
-      if (!mounted || picked.isEmpty) return;
-      final paths = picked.map((file) => file.path).nonNulls.toList();
-      if (paths.length != picked.length) {
-        throw const FormatException(
-          'Save these files on the phone before importing.',
-        );
-      }
-      final options = await Navigator.of(context).push<ImportOptions>(
-        MaterialPageRoute(
-          builder: (_) => BackupSetupScreen(
-            controller: widget.controller,
-            importKind: kind,
-          ),
-        ),
-      );
-      if (!mounted || options == null) return;
       final pair = await sync.prepareExport(
-        kind,
-        paths,
+        options.kind,
+        options.paths,
         destination: options.destination,
         wifiOnly: options.wifiOnly,
         trustNameSize: options.trustNameSize,
@@ -145,14 +80,21 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         await _preview(pair, start: true);
       }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
     } on Object catch (e) {
       if (mounted) showError(context, e);
     }
   }
 
   Future<void> _edit([FolderPair? pair]) async {
-    final created = await Navigator.of(context).push<FolderPair>(
-      MaterialPageRoute(
+    final owner = widget.controller.account;
+    final created = await Navigator.of(context).push<Object>(
+      MaterialPageRoute<Object>(
         builder: (_) => BackupSetupScreen(
           controller: widget.controller,
           pair: pair,
@@ -160,7 +102,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ),
       ),
     );
-    if (mounted && created != null && !sync.busy) {
+    if (!mounted || !identical(owner, widget.controller.account)) return;
+    if (created is ImportOptions) {
+      await _importExport(created);
+    } else if (created is FolderPair && !sync.busy) {
       await _preview(created, start: true);
     }
   }
@@ -334,10 +279,12 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Delete ${pair.name}?'),
+        title: Text(
+          pair.oneTime ? 'Remove ${pair.name} import?' : 'Delete ${pair.name}?',
+        ),
         content: Text(
           PreparedImport.matches(pair)
-              ? 'Remove the import rule and its prepared local copies? Your original ZIP and Nextcloud files are kept.'
+              ? 'This clears the local import history, date report and any remaining prepared copies. Your original ZIP and Nextcloud files are kept.'
               : 'This removes the backup rule. Nothing is deleted from your phone or your server.',
         ),
         actions: [
@@ -347,7 +294,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete rule'),
+            child: Text(pair.oneTime ? 'Remove import' : 'Delete rule'),
           ),
         ],
       ),
@@ -370,11 +317,6 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
       appBar: AppBar(
         title: const Text('Backup'),
         actions: [
-          IconButton(
-            tooltip: 'Import photos and videos',
-            onPressed: _loading || sync.busy ? null : _importExport,
-            icon: const Icon(Icons.archive_outlined),
-          ),
           IconButton(
             tooltip: 'Add backup',
             onPressed: _loading || sync.busy ? null : () => _edit(),
@@ -405,8 +347,22 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                       Text(
                         '${formatCount(sync.importDone)} of ${formatCount(sync.importTotal)} files',
                       ),
+                    if (sync.importTotal == 0)
+                      const Text('Reading media and metadata…'),
+                    if (sync.importRemaining case final remaining?)
+                      Text(formatRemaining(remaining)),
                     const Text(
                       'You can browse while this finishes. Nothing has been uploaded yet.',
+                    ),
+                    TextButton(
+                      onPressed: sync.cancellingImport
+                          ? null
+                          : () => _perform(sync.cancelImport),
+                      child: Text(
+                        sync.cancellingImport
+                            ? 'Cancelling…'
+                            : 'Cancel preparation',
+                      ),
                     ),
                   ],
                 ),
@@ -453,7 +409,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               child: const Text('Retry'),
             ),
           ],
-          if (sync.pairs.length > 1 &&
+          if (sync.pairs.where((p) => !p.oneTime).length > 1 &&
               sync.importStatus == null &&
               !sync.checkingCleanup) ...[
             FilledButton(
@@ -493,8 +449,8 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   const SizedBox(height: 12),
                   Text(
                     sync.ios
-                        ? 'Choose a Photos album and where to save it. Originals stay on your phone.'
-                        : 'Choose photos or a folder and where to save them. Originals stay on your device.',
+                        ? 'Back up a Photos album or import a Google Photos or Snapchat export.'
+                        : 'Back up photos, a device folder, or a Google Photos or Snapchat export.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
@@ -514,6 +470,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
 
   Widget _card(FolderPair pair) {
     final state = sync.results[pair.id];
+    final complete = pair.oneTime && state?['status'] == 'success';
     final live = sync.activeId == pair.id;
     final active = live || state?['status'] == 'running';
     final failed = state?['status'] == 'error' || state?['status'] == 'partial';
@@ -524,7 +481,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         : BackupNumbers.fromState(state);
     final schedule = pair.schedule;
     final checking = numbers.cloudChecked != null;
-    final scheduleLabel = schedule == null
+    final scheduleLabel = pair.oneTime
+        ? 'One-time import'
+        : schedule == null
         ? 'Manual'
         : 'Daily, ${TimeOfDay(hour: schedule.hour, minute: schedule.minute).format(context)}';
     final phase = live ? sync.phase : state?['phase'] as String? ?? '';
@@ -588,29 +547,35 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                         value: 'dates',
                         child: Text('Check uploaded dates'),
                       ),
-                    const PopupMenuItem(
-                      value: 'preview',
-                      child: Text('Preview what will be backed up'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'again',
-                      child: Text('Back up again'),
-                    ),
+                    if (!complete)
+                      const PopupMenuItem(
+                        value: 'preview',
+                        child: Text('Preview what will be backed up'),
+                      ),
+                    if (!pair.oneTime)
+                      const PopupMenuItem(
+                        value: 'again',
+                        child: Text('Back up again'),
+                      ),
                     if (sync.canRemoveFromPhone(pair))
                       const PopupMenuItem(
                         value: 'remove',
                         child: Text('Remove from this phone…'),
                       ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'delete',
-                      child: Text('Delete backup rule'),
+                      child: Text(
+                        pair.oneTime ? 'Remove import' : 'Delete backup rule',
+                      ),
                     ),
                   ],
                 ),
               ],
             ),
             Text(
-              '${pair.folder.name} → /${pair.cloudRoot.join('/')}',
+              pair.oneTime
+                  ? 'Destination: /${pair.cloudRoot.join('/')}'
+                  : '${pair.folder.name} → /${pair.cloudRoot.join('/')}',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             if (state?['importSummary'] case final String summary
@@ -622,30 +587,35 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      '$scheduleLabel · $status'
+                      '$scheduleLabel · ${complete ? 'Complete' : status}'
                       '${schedule != null && sync.scheduler.notice != null ? ' · ${sync.scheduler.notice}' : ''}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                 ),
-                TextButton(
-                  onPressed: active
-                      ? () => _perform(
-                          sync.activeId == pair.id
-                              ? sync.pause
-                              : () => sync.pauseScheduled(pair),
-                        )
-                      : sync.busy
-                      ? null
-                      : () => _backUp(pair, state),
-                  child: Text(
-                    active
-                        ? 'Pause'
-                        : failed
-                        ? 'Retry'
-                        : 'Back up',
+                if (!complete)
+                  TextButton(
+                    onPressed: active
+                        ? () => _perform(
+                            sync.activeId == pair.id
+                                ? sync.pause
+                                : () => sync.pauseScheduled(pair),
+                          )
+                        : sync.busy
+                        ? null
+                        : () => _backUp(pair, state),
+                    child: Text(
+                      active
+                          ? 'Pause'
+                          : failed
+                          ? 'Retry'
+                          : pair.oneTime
+                          ? (state?['status'] == null
+                                ? 'Preview import'
+                                : 'Resume import')
+                          : 'Back up',
+                    ),
                   ),
-                ),
               ],
             ),
             if (active && checking) ...[
@@ -676,6 +646,10 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                 ),
               ),
             if (!active) ..._summary(pair, numbers),
+            if (complete && state?['releaseFailed'] == true)
+              const Text(
+                'Could not free the prepared copies. Remove this import to retry cleanup.',
+              ),
             if (pair.removeAfterUpload)
               Text(
                 sync.trashingId == pair.id
@@ -753,7 +727,8 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   ),
                 ),
               ),
-            if (sourceNeedsReselect(state?['errorCode'] as String?))
+            if (!pair.oneTime &&
+                sourceNeedsReselect(state?['errorCode'] as String?))
               TextButton(
                 onPressed: sync.busy ? null : () => _edit(pair),
                 child: const Text('Reselect source'),

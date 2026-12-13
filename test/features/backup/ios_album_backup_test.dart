@@ -538,6 +538,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Add backup'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('What to back up'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Photos album'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Trips'));

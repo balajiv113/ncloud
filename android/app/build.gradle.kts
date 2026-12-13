@@ -21,7 +21,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "app.ncloud.ncloud"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -33,7 +32,17 @@ android {
     }
 
     val previewKeystore = System.getenv("NCLOUD_PREVIEW_KEYSTORE")
+    val uploadKeystore = System.getenv("NCLOUD_UPLOAD_KEYSTORE")
+    val storeBundle = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
     signingConfigs {
+        if (uploadKeystore != null) {
+            create("upload") {
+                storeFile = file(uploadKeystore)
+                storePassword = requireNotNull(System.getenv("NCLOUD_STORE_PASSWORD"))
+                keyAlias = requireNotNull(System.getenv("NCLOUD_UPLOAD_ALIAS"))
+                keyPassword = requireNotNull(System.getenv("NCLOUD_KEY_PASSWORD"))
+            }
+        }
         if (previewKeystore != null) {
             create("preview") {
                 storeFile = file(previewKeystore)
@@ -47,10 +56,12 @@ android {
     buildTypes {
         release {
             // CI uses a persistent preview key so updates install over each other.
-            signingConfig = if (previewKeystore != null) {
-                signingConfigs.getByName("preview")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                uploadKeystore != null -> signingConfigs.getByName("upload")
+                // Never sign Play bundles with the development preview key.
+                storeBundle -> null
+                previewKeystore != null -> signingConfigs.getByName("preview")
+                else -> signingConfigs.getByName("debug")
             }
         }
     }

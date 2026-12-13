@@ -55,8 +55,10 @@ and only appears as a source in backup rules.
    matches metadata before flattening year and album folders directly into
    that destination. It embeds dates and coordinates where supported and writes
    XMP companions otherwise. The normal folder backup uploads the prepared
-   files, never the input ZIPs or JSON. Removing the rule frees the local
-   copies. Older saved ZIP rules continue to use their original reader.
+   files, never the input ZIPs or JSON. Photo export is one source in backup
+   setup. Imports are excluded from scheduling and batch backup. Success frees
+   the prepared media, while unfinished jobs retain it for retry. Removing the
+   import clears its history and date report. Older saved ZIPs keep their reader.
 3. **Target folder:** each rule chooses where its files go on the target. The
    default is the target account's photo root. A rule can pick another folder,
    such as `Backups/Phone`.

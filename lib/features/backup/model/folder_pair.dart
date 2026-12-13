@@ -45,6 +45,9 @@ class FolderPair {
   /// Its media is uploaded to [targetAccount]; the archive itself is never
   /// uploaded.
   final String? sourceArchive;
+  static const importPrefix = 'prepared-import:';
+  bool get oneTime =>
+      sourceArchive != null || folder.token == '$importPrefix$id';
 
   /// The account the files go to, or null when they go to the device. Defaults
   /// to [account], which is how upload rules were always written.
@@ -79,6 +82,7 @@ class FolderPair {
   /// this version of the pair, or null. [state] is the pair's journal state,
   /// which records the last occurrence handled and the revision it ran under.
   String? dueSlot(Map<String, dynamic> state, DateTime now) {
+    if (oneTime) return null;
     if (pausedAt(state, now)) return null;
     final schedule = this.schedule;
     final slot = schedule?.dueSlot(now);

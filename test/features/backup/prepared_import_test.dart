@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:ncloud/features/backup/archive/export_metadata.dart';
+import 'package:ncloud/features/backup/archive/export_selection.dart';
 import 'package:ncloud/features/backup/archive/media_tags.dart';
 import 'package:ncloud/features/backup/archive/prepared_import.dart';
 import 'package:ncloud/features/backup/state/backup_controller.dart';
@@ -55,6 +56,79 @@ void main() {
     sync.dispose();
     await base.delete(recursive: true);
   });
+
+  test(
+    'one export source recognizes multipart exports, rejects mixed providers and estimates unpacking space',
+    () async {
+      final google = zip('google', {
+        'Takeout/Google Photos/Trip/image.jpg': jpeg,
+      });
+      final snap = zip('snap', {
+        'json/memories_history.json': json({'Saved Media': []}),
+      });
+      final media = zip('generic', {'photo.jpg': jpeg});
+      expect((await inspectExport([google])).kind, ExportKind.googlePhotos);
+      expect((await inspectExport([media, snap])), (
+        kind: ExportKind.snapchat,
+        bytes: jpeg.length,
+      ));
+      expect((await inspectExport([media])).kind, isNull);
+      await expectLater(inspectExport([snap, google]), throwsFormatException);
+      await expectLater(inspectExport([snap]), throwsFormatException);
+    },
+  );
+
+  test(
+    'back up all skips one-time imports and a failed import can be retried',
+    () async {
+      final path = zip('google', {'photo.jpg': jpeg});
+      final rule = await sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      await sync.runAll();
+      expect(server.uploads, 0);
+      server.beforeUpload = (_, _) => throw const FormatException('Failed');
+      await sync.run(rule);
+      final dir = await PreparedImport(rule.id, base: base).directory();
+      expect(File('${dir.path}/files/photo.jpg').existsSync(), isTrue);
+      server.beforeUpload = null;
+      await sync.retryFailed(rule);
+      expect(server.uploads, 1);
+      expect(Directory('${dir.path}/files').existsSync(), isFalse);
+      expect(File(path).existsSync(), isTrue);
+      expect((await sync.checkImportDates(rule)).checked, 1);
+    },
+  );
+
+  test(
+    'cancelling local preparation creates no job, and startup removes only orphaned workspaces',
+    () async {
+      final path = zip('cancel', {'photo.jpg': jpeg});
+      final preparing = sync.prepareExport(
+        ExportKind.googlePhotos,
+        [path],
+        destination: const ['Backup'],
+      );
+      final failure = expectLater(preparing, throwsFormatException);
+      await sync.cancelImport();
+      await failure;
+      expect(sync.pairs, isEmpty);
+      expect(server.uploads, 0);
+      expect(sync.busy, isFalse);
+      expect(File(path).existsSync(), isTrue);
+      final orphan = await PreparedImport('a' * 32, base: base).directory();
+      final saved = await PreparedImport('b' * 32, base: base).directory();
+      for (final dir in [orphan, saved]) {
+        await dir.create(recursive: true);
+        await File('${dir.path}/.preparing').create();
+      }
+      await PreparedImport.recover(base, (id) async => id == 'b' * 32);
+      expect(orphan.existsSync(), isFalse);
+      expect(saved.existsSync(), isTrue);
+    },
+  );
 
   test(
     'Google split archives restore EXIF before preview, preserve orientation and upload through folder receipts',
@@ -121,9 +195,12 @@ void main() {
         ])).single.timelineDate,
         later,
       );
+      expect(file.existsSync(), isFalse);
+      final finished = sync.results[rule.id]!['finished'];
       await sync.run((await sync.journal.pair(rule.id))!);
+      await sync.runAll();
       expect(server.uploads, 1);
-      expect(sync.progress.alreadyBackedUp, 1);
+      expect(sync.results[rule.id]!['finished'], finished);
       await sync.forget(rule);
       expect(dir.existsSync(), isFalse);
       expect(File(first).existsSync(), isTrue);

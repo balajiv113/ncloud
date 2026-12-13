@@ -6,11 +6,9 @@ and files into a modern, private interface.
 ncloud talks directly to your own Nextcloud server. There is no ncloud backend,
 no account to create with us, and no telemetry.
 
-> **Status: early preview.** Core browsing, albums, sharing, and phone backup
-> work, but the app is not yet at feature parity with Immich. See
-> [docs/IMMICH_PARITY.md](docs/IMMICH_PARITY.md) for what is done and what is
-> planned. Development notes and release history are in
-> [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+> **Status: preview.** Android previews use a development signer. See the
+> [privacy policy](docs/PRIVACY.txt), [support guide](docs/SUPPORT.md) and
+> [store release instructions](docs/RELEASE.md).
 
 ## Features
 
@@ -23,7 +21,8 @@ no account to create with us, and no telemetry.
 - **Map:** photos with location data, using OpenStreetMap tiles on request.
 - **People:** face groups from Memories' Recognize app.
 - **Sharing:** public links and user shares.
-- **Phone backup:** automatic backup of chosen phone albums on Android and iOS.
+- **Phone backup:** device folders and gallery backups on Android, Photos albums on iOS.
+- **Photo exports:** one-time Google Photos and Snapchat Memories imports with local date and location restoration.
 - **Offline:** save originals for offline viewing.
 
 ## Requirements
@@ -70,6 +69,33 @@ Tap the cloud icon on Photos for progress, pause and retry controls. Open
 **View activity** on a backup to inspect the current files and recent runs. After
 sign-in, allow photo access to see local photos alongside your library by
 default. You can turn this off in **Settings → Photos on this phone**.
+
+**Remove from device after upload** is off by default. For Android gallery
+and iOS Photos rules, enabling it sends newly uploaded originals (including
+favorites) to device trash after a successful run and verification. The phone
+may require confirmation. This can affect other devices using iCloud Photos.
+Existing cloud matches are skipped. Changes to backed-up originals can update
+the corresponding server copy when its revision still matches the receipt.
+
+## Import Google Photos or Snapchat Memories
+
+1. Open **Backup → Add backup → What to back up → Photo export**.
+2. Select all original ZIP parts from one export together. Include Google's
+   supplemental metadata or Snapchat's `json/memories_history.json`. The
+   Snapchat history can also be selected alongside the ZIPs. Links alone do
+   not contain the media. Choose the service if automatic detection is unsure.
+3. Check the estimated storage requirement, choose the exact Nextcloud folder
+   and tap **Prepare**. Preparation takes place locally and can be cancelled.
+4. Review dates and file counts before starting the upload. Media goes into
+   the chosen folder without album or year subfolders. Different files that
+   share a name receive a number. Unsupported metadata formats may get XMP
+   companions.
+
+Imports are one-time transfers. They have no schedule and are excluded from
+**Back up all**. Pause or retry unfinished uploads from the import card.
+On completion, the working media is released. Keep your original ZIPs.
+The date report is available under **More → Check uploaded dates** until
+you remove the import.
 
 ## Browsing and cleanup
 

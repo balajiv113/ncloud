@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../settings/privacy_screen.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/ui/messages.dart';
@@ -252,6 +253,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
+                  ),
+                  TextButton(
+                    onPressed: () => PrivacyScreen.open(context),
+                    child: const Text('Privacy policy'),
                   ),
                 ],
               ),
