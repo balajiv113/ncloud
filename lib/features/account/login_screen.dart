@@ -16,8 +16,10 @@ Future<void> reconnect(BuildContext context, AppController controller) async {
           if (!controller.signingIn &&
               !identical(controller.account, previous)) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (context.mounted && ModalRoute.of(context)?.isCurrent == true)
+              if (context.mounted &&
+                  ModalRoute.of(context)?.isCurrent == true) {
                 Navigator.pop(context);
+              }
             });
           }
           return PopScope(
@@ -99,14 +101,17 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 10,
+                    runSpacing: 8,
                     children: [
-                      Icon(
-                        Icons.cloud_rounded,
-                        color: theme.colorScheme.primary,
-                        size: 38,
+                      Image.asset(
+                        'assets/ncloud.png',
+                        width: 48,
+                        height: 48,
+                        excludeFromSemantics: true,
                       ),
-                      const SizedBox(width: 10),
                       Text(
                         'nCloud',
                         style: theme.textTheme.titleLarge?.copyWith(

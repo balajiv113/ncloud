@@ -57,7 +57,7 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'ncloud',
+    title: 'nCloud',
     debugShowCheckedModeBanner: false,
     theme: _theme(Brightness.light),
     darkTheme: _theme(Brightness.dark),

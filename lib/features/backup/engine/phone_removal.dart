@@ -344,8 +344,9 @@ Future<RemovalResult> removeFromPhone({
       final entry = byName[f.path.last];
       if (entry != null &&
           entry.version == f.entry.version &&
-          entry.id == f.entry.id)
+          entry.id == f.entry.id) {
         again.add((path: f.path, entry: entry));
+      }
     }
     final checked = await verify(
       client: client,
