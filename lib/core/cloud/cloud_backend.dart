@@ -313,6 +313,21 @@ abstract interface class CloudAlbumWriter {
   Future<void> addToAlbum(Account account, CloudAlbum album, CloudFile file);
 }
 
+/// A media library ingests originals by content rather than exposing a DAV
+/// directory tree. Its acknowledgements never authorize local deletion.
+abstract interface class MediaLibraryProvider {
+  String get serviceName;
+  Future<void> signOut(Account account);
+  Future<({String id, bool duplicate})> importMedia(
+    Account account,
+    String filename,
+    int size,
+    Stream<List<int>> Function() open, {
+    required void Function(int) progress,
+    required void Function() check,
+  });
+}
+
 abstract interface class CloudBackend {
   void close();
 

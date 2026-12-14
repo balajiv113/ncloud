@@ -93,6 +93,27 @@ class LibraryOperations {
           throw FormatException('Could not read ${source.name}.');
         }
         if (!current()) break;
+        if (client case final MediaLibraryProvider library) {
+          await library.importMedia(
+            session,
+            source.name,
+            size,
+            source.open,
+            progress: (bytes) {
+              if (current() && size > 0) {
+                fileProgress = (bytes / size).clamp(0, 0.99);
+                onChanged();
+              }
+            },
+            check: () {
+              if (!current()) {
+                throw const CloudException('Account changed during upload.');
+              }
+            },
+          );
+          completed++;
+          continue;
+        }
         var sent = 0;
         final throttle = Stopwatch()..start();
         final stream = source.open().map((bytes) {
@@ -122,7 +143,9 @@ class LibraryOperations {
         status.error =
             '$completed of $total uploaded. ${errorMessage(failure)}';
       } else {
-        status.notice = '$completed of $total uploaded';
+        status.notice = client is MediaLibraryProvider
+            ? '$completed of $total accepted. Refresh after the server finishes indexing.'
+            : '$completed of $total uploaded';
       }
     } finally {
       busy = false;

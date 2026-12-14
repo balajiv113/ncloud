@@ -25,9 +25,11 @@ void backupDispatcher() {
   IosAlbumBackupBatch? albumBatch;
   Workmanager().executeTask(
     (task, data) async {
+      final store = SecureSessionStore();
+      final service = await savedProvider(store);
       if (task == iosAlbumTask) {
         final journal = SyncJournal();
-        final client = createCloudBackend();
+        final client = createCloudBackend(service: service, store: store);
         Future<Account?> readAccount() =>
             SecureSessionStore().readSession(client);
 
@@ -64,7 +66,7 @@ void backupDispatcher() {
       final pairId = data!['pairId'] as String;
       final notificationId = AndroidBackupScheduler.notificationId(pairId);
       final journal = SyncJournal();
-      final client = createCloudBackend();
+      final client = createCloudBackend(service: service, store: store);
       runner = ScheduledBackupRunner(
         journal: journal,
         client: client,

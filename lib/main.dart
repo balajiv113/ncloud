@@ -7,23 +7,52 @@ import 'app/shell/app_shell.dart';
 import 'features/timeline/warm_start_screen.dart';
 import 'app/provider_factory.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Keep scrolled-past thumbnails decoded so returning to them is instant.
   PaintingBinding.instance.imageCache
     ..maximumSize = 3000
     ..maximumSizeBytes = 256 * 1024 * 1024;
-  final controller = AppController(
-    store: SecureSessionStore(),
-    client: createCloudBackend(),
+  final store = SecureSessionStore();
+  runApp(ProviderApp(store: store, initial: await savedProvider(store)));
+}
+
+class ProviderApp extends StatefulWidget {
+  const ProviderApp({super.key, required this.store, required this.initial});
+  final SessionStore store;
+  final CloudService initial;
+  @override
+  State<ProviderApp> createState() => _ProviderAppState();
+}
+
+class _ProviderAppState extends State<ProviderApp> {
+  late CloudService service = widget.initial;
+  late AppController controller = _create();
+  AppController _create() => AppController(
+    store: widget.store,
+    client: createCloudBackend(service: service, store: widget.store),
     cache: LocalCache.platform(),
     pathlessTimeline: true,
   );
-  runApp(NcloudApp(controller: controller));
+  @override
+  Widget build(BuildContext context) => NcloudApp(
+    key: ValueKey(service),
+    controller: controller,
+    onSwitch: () {
+      if (controller.connected || controller.signingIn) return;
+      setState(() {
+        service = service == CloudService.nextcloud
+            ? CloudService.librePhotos
+            : CloudService.nextcloud;
+        controller = _create();
+      });
+    },
+  );
 }
 
 class NcloudApp extends StatefulWidget {
-  const NcloudApp({super.key, required this.controller});
+  const NcloudApp({super.key, required this.controller, this.onSwitch});
+  final VoidCallback? onSwitch;
   final AppController controller;
 
   @override
@@ -73,7 +102,10 @@ class _NcloudAppState extends State<NcloudApp> with WidgetsBindingObserver {
             );
           }
           if (!widget.controller.connected) {
-            return LoginScreen(controller: widget.controller);
+            return LoginScreen(
+              controller: widget.controller,
+              onSwitch: widget.onSwitch,
+            );
           }
           if (widget.controller.warmUp.warming) {
             return WarmStartScreen(controller: widget.controller);

@@ -83,6 +83,11 @@ class BackupController extends ChangeNotifier {
        ios = ios ?? Platform.isIOS;
 
   final CloudBackend client;
+  bool get mediaLibrary => client is MediaLibraryProvider;
+  String get serviceName => switch (client) {
+    final MediaLibraryProvider provider => provider.serviceName,
+    _ => 'Nextcloud',
+  };
   final Directory? importBase;
   Completer<void>? _preparing;
   String? importStatus;
@@ -483,6 +488,7 @@ class BackupController extends ChangeNotifier {
       folder: folder,
       remote: List.of(remote),
       removeAfterUpload:
+          !mediaLibrary &&
           removeAfterUpload &&
           folder.kind != DeviceSourceKind.folder &&
           access is RemovableAccess,
@@ -729,7 +735,9 @@ class BackupController extends ChangeNotifier {
         if (report.unmatched > 0)
           '${report.unmatched} without usable export metadata: original tags kept',
         if (report.companions > 0)
-          '${report.companions} XMP companions for formats that could not be tagged directly',
+          mediaLibrary
+              ? '${report.companions} files could not be tagged directly. XMP companions cannot be uploaded to this photo library.'
+              : '${report.companions} XMP companions for formats that could not be tagged directly',
         if (report.malformed > 0)
           '${report.malformed} unreadable metadata files',
       ].join('\n');
@@ -1188,6 +1196,7 @@ class BackupController extends ChangeNotifier {
   /// Whether [pair]'s files can be removed from the phone from here: photos
   /// and videos, not arbitrary folders.
   bool canRemoveFromPhone(FolderPair pair) =>
+      !mediaLibrary &&
       pair.sourceAccount == null &&
       pair.sourceArchive == null &&
       pair.targetAccount == pair.account &&

@@ -125,8 +125,8 @@ class BackupShortcut extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   subtitle: offer
-                      ? const Text(
-                          'Save photos and videos to Nextcloud. Originals stay on your phone.',
+                      ? Text(
+                          'Save photos and videos to ${controller.serviceName}. Originals stay on your phone.',
                         )
                       : progress?.progressLine == null
                       ? null

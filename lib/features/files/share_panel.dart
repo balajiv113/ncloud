@@ -89,7 +89,8 @@ class _SharePanelState extends State<SharePanel> {
           const SizedBox(height: 8),
           Text(widget.file.name, maxLines: 2),
           const SizedBox(height: 16),
-          if (_session case final session?) ...[
+          if (_session case final session?
+              when !widget.controller.mediaLibrary) ...[
             PeopleShares(
               session: session,
               shares: _shares,
@@ -103,8 +104,10 @@ class _SharePanelState extends State<SharePanel> {
           ],
           Text('Public link', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
-          const Text(
-            'Anyone with a public link can view and download. Links are read-only; server policies may require a password or expiry.',
+          Text(
+            widget.controller.mediaLibrary
+                ? 'Anyone with the link can view this item according to your server’s sharing settings.'
+                : 'Anyone with a public link can view and download. Links are read-only; server policies may require a password or expiry.',
           ),
           if (_busy) const LinearProgressIndicator(),
           if (_error != null)
@@ -188,60 +191,65 @@ class _SharePanelState extends State<SharePanel> {
               ),
             ),
           const SizedBox(height: 16),
-          TextField(
-            controller: _password,
-            enabled: !_busy,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Link password (optional)',
+          if (!widget.controller.mediaLibrary)
+            TextField(
+              controller: _password,
+              enabled: !_busy,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Link password (optional)',
+              ),
             ),
-          ),
           const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: _busy
-                ? null
-                : () async {
-                    final now = DateTime.now();
-                    final date = await showDatePicker(
-                      context: context,
-                      firstDate: now.add(const Duration(days: 1)),
-                      lastDate: now.add(const Duration(days: 365 * 5)),
-                      initialDate: _expires ?? now.add(const Duration(days: 7)),
-                    );
-                    if (mounted && date != null) {
-                      setState(() => _expires = date);
-                    }
-                  },
-            icon: const Icon(Icons.schedule),
-            label: Text(
-              _expires == null
-                  ? 'Set expiry date'
-                  : 'Expires ${MaterialLocalizations.of(context).formatMediumDate(_expires!)}',
+          if (!widget.controller.mediaLibrary || _shares.isEmpty)
+            TextButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final now = DateTime.now();
+                      final date = await showDatePicker(
+                        context: context,
+                        firstDate: now.add(const Duration(days: 1)),
+                        lastDate: now.add(const Duration(days: 365 * 5)),
+                        initialDate:
+                            _expires ?? now.add(const Duration(days: 7)),
+                      );
+                      if (mounted && date != null) {
+                        setState(() => _expires = date);
+                      }
+                    },
+              icon: const Icon(Icons.schedule),
+              label: Text(
+                _expires == null
+                    ? 'Set expiry date'
+                    : 'Expires ${MaterialLocalizations.of(context).formatMediumDate(_expires!)}',
+              ),
             ),
-          ),
           if (_expires != null)
             TextButton(
               onPressed: _busy ? null : () => setState(() => _expires = null),
               child: const Text('Remove expiry'),
             ),
-          FilledButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _run(() async {
-                    final result = await _shareSession.createLink(
-                      password: _password.text,
-                      expires: _expires,
-                    );
-                    if (mounted) {
-                      setState(() {
-                        _shares.add(result);
-                        _password.clear();
-                      });
-                    }
-                  }),
-            icon: const Icon(Icons.add_link),
-            label: const Text('Create read-only link'),
-          ),
+          if (!widget.controller.mediaLibrary || _shares.isEmpty)
+            FilledButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => _run(() async {
+                      final result = await _shareSession.createLink(
+                        password: _password.text,
+                        expires: _expires,
+                      );
+                      if (mounted) {
+                        setState(() {
+                          _shares.add(result);
+                          _expires = null;
+                          _password.clear();
+                        });
+                      }
+                    }),
+              icon: const Icon(Icons.add_link),
+              label: const Text('Create read-only link'),
+            ),
         ],
       ),
     ),

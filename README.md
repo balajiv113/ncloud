@@ -1,9 +1,9 @@
 # ncloud
 
-A Flutter app for Android and iOS that brings your Nextcloud photos, videos
-and files into a modern, private interface.
+A Flutter app for Android and iOS for your Nextcloud files and photos or a
+self-hosted LibrePhotos library. One login is active at a time.
 
-ncloud talks directly to your own Nextcloud server. There is no ncloud backend,
+ncloud talks directly to your chosen server. There is no ncloud backend,
 no account to create with us, and no telemetry.
 
 > **Status: preview.** Android previews use a development signer. See the
@@ -27,15 +27,45 @@ no account to create with us, and no telemetry.
 
 ## Requirements
 
-- A Nextcloud server reachable over **HTTPS** with a valid certificate.
+- A Nextcloud or LibrePhotos server reachable over **HTTPS** with a valid certificate.
   Self-signed certificates and plain HTTP are not supported.
 - Optional: the Memories app (timeline index, memories, and people).
 
-## Sign in
+## LibrePhotos (feature branch)
+
+Select **Use LibrePhotos** on the sign-in screen, enter your server's HTTPS
+base address (without `/api`), username and password. The app stores the
+returned session in platform secure storage, not your LibrePhotos password.
+Use **Settings → Reconnect** for the same account. To change services or users,
+sign out first. This clears local account data including offline downloads and
+backup rules. Both providers use the same app ID; this branch is not a second
+side-by-side installation.
+
+Tested against LibrePhotos 1.8.0. The service supplies a dated timeline, photo
+and video originals, albums, search, favorites, people, map, trash and public
+photo links. Configure a writable library and enable uploads on the server for
+device backups and ZIP imports. Uploads are matched by content and sent in
+chunks; the server decides the destination and indexes them asynchronously.
+Refresh after processing. Imported dates and locations must be embedded in
+the media; standalone XMP companions are not uploaded.
+
+General file management, server folder destinations, Nextcloud user/group
+shares and automatic removal of phone originals are not available for
+LibrePhotos. A server import acknowledgement is not an independent verification
+of a recoverable original. Login uses standard LibrePhotos accounts, not SSO.
+
+The optional `test/providers/librephotos/librephotos_live_test.dart` fixture
+expects a **disposable** loopback instance at `http://localhost:18092`, with a
+`journey` test account, uploads enabled and a writable scan directory. Set
+`NCLOUD_LP_TEST` to the test password in the test environment. The test creates
+sample media and an album, shares and revokes a fixture link, and trashes then
+restores the uploaded fixture. `--dart-define=VERIFY_MEDIA=true` also checks
+video range reads with an FFmpeg-generated clip.
+
+## Nextcloud sign-in
 
 ncloud uses one Nextcloud account for browsing and backups. On upgrade, it
-restores the previously active Nextcloud login. If another provider was active,
-sign in to Nextcloud to continue. The app never picks a different saved account.
+restores the previously active Nextcloud login. The app never picks a different saved account.
 
 1. Enter your server address, such as `https://cloud.example.com`.
 2. Approve access in your browser, or use **Use an app password instead** and

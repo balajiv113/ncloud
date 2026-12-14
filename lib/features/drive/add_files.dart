@@ -11,37 +11,41 @@ import '../files/library_dialogs.dart';
 
 /// Offers to upload files or create a folder in the folder being browsed.
 Future<void> showAddFiles(BuildContext context, AppController c) async {
-  final action = await showModalBottomSheet<String>(
-    context: context,
-    showDragHandle: true,
-    builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (Platform.isAndroid)
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Upload photos and videos'),
-              subtitle: const Text(
-                'Choose items without granting library access',
-              ),
-              onTap: () => Navigator.pop(context, 'photos'),
+  final action = c.mediaLibrary
+      ? 'photos'
+      : await showModalBottomSheet<String>(
+          context: context,
+          showDragHandle: true,
+          builder: (context) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (Platform.isAndroid || c.mediaLibrary)
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('Upload photos and videos'),
+                    subtitle: const Text(
+                      'Choose items without granting library access',
+                    ),
+                    onTap: () => Navigator.pop(context, 'photos'),
+                  ),
+                if (c.capabilities.files)
+                  ListTile(
+                    leading: const Icon(Icons.upload_file_outlined),
+                    title: const Text('Upload files'),
+                    subtitle: Text('Destination: /${c.directory.join('/')}'),
+                    onTap: () => Navigator.pop(context, 'upload'),
+                  ),
+                if (c.capabilities.files)
+                  ListTile(
+                    leading: const Icon(Icons.create_new_folder_outlined),
+                    title: const Text('New folder'),
+                    onTap: () => Navigator.pop(context, 'folder'),
+                  ),
+              ],
             ),
-          ListTile(
-            leading: const Icon(Icons.upload_file_outlined),
-            title: const Text('Upload files'),
-            subtitle: Text('Destination: /${c.directory.join('/')}'),
-            onTap: () => Navigator.pop(context, 'upload'),
           ),
-          ListTile(
-            leading: const Icon(Icons.create_new_folder_outlined),
-            title: const Text('New folder'),
-            onTap: () => Navigator.pop(context, 'folder'),
-          ),
-        ],
-      ),
-    ),
-  );
+        );
   if (!context.mounted || action == null) return;
   if (action == 'folder') {
     final name = await showDialog<String>(
@@ -55,7 +59,7 @@ Future<void> showAddFiles(BuildContext context, AppController c) async {
   try {
     final account = c.account;
     final destination = [...c.directory];
-    if (action == 'photos') {
+    if (action == 'photos' && Platform.isAndroid) {
       final photos = await NativeFolderAccess.channel.invokeListMethod<Map>(
         'pickPhotos',
       );
@@ -80,7 +84,9 @@ Future<void> showAddFiles(BuildContext context, AppController c) async {
         return;
       }
     }
-    final picked = await FilePicker.pickFiles();
+    final picked = await FilePicker.pickFiles(
+      type: c.mediaLibrary ? FileType.media : FileType.any,
+    );
     if (picked.isEmpty) return;
     if (c.account != account || !listEquals(c.directory, destination)) {
       throw const FormatException(

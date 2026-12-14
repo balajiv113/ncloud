@@ -61,6 +61,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
   bool _wifiOnly = true;
   bool _removeAfterUpload = false;
   bool get _canTrash =>
+      !sync.mediaLibrary &&
       _export == null &&
       _source != null &&
       _source!.kind != DeviceSourceKind.folder &&
@@ -75,7 +76,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
     final pair = widget.pair;
     _pair = pair;
     _source = pair?.folder;
-    _destination = pair?.remote;
+    _destination = sync.mediaLibrary ? const [] : pair?.remote;
     _include = TextEditingController(text: pair?.rules.includeText ?? '');
     _exclude = TextEditingController(text: pair?.rules.excludeText ?? '');
     _wifiOnly = pair?.wifiOnly ?? true;
@@ -440,7 +441,11 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
             contentPadding: EdgeInsets.zero,
             title: Text('${_kind!.label} import'),
             subtitle: Text(
-              'One-time · ${selection.paths.length} selected · About ${formatSize(selection.bytes)} to unpack${selection.available == null ? '' : ' · ${formatSize(selection.available!)} free'}\n${_lowSpace ? 'Free up space or select a smaller export.' : 'Dates and locations are restored locally. All files go directly into the chosen folder, without year or album folders.'}',
+              'One-time · ${selection.paths.length} selected · About ${formatSize(selection.bytes)} to unpack${selection.available == null ? '' : ' · ${formatSize(selection.available!)} free'}\n${_lowSpace
+                  ? 'Free up space or select a smaller export.'
+                  : sync.mediaLibrary
+                  ? 'Dates and locations are embedded locally where supported. Standalone XMP files and album folders are not imported.'
+                  : 'Dates and locations are restored locally. All files go directly into the chosen folder, without year or album folders.'}',
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: _busy ? null : _pick,
@@ -505,28 +510,37 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
               ),
             ),
           ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Cloud destination'),
-          subtitle: Text(
-            _destination == null
-                ? 'Choose folder'
-                : '/${[..._destination!, if (_source != null) _source!.name].join('/')}',
+        if (sync.mediaLibrary)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('${sync.serviceName} library'),
+            subtitle: const Text(
+              'Photos and videos only. The server chooses the upload folder and indexes each original. Device copies are kept.',
+            ),
+          )
+        else
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Cloud destination'),
+            subtitle: Text(
+              _destination == null
+                  ? 'Choose folder'
+                  : '/${[..._destination!, if (_source != null) _source!.name].join('/')}',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _busy
+                ? null
+                : () => _perform(() async {
+                    final selected = await chooseFolder(
+                      context,
+                      loadFolders: widget.controller.folderContents,
+                      sources: const [],
+                    );
+                    if (mounted && selected != null) {
+                      setState(() => _destination = selected);
+                    }
+                  }),
           ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _busy
-              ? null
-              : () => _perform(() async {
-                  final selected = await chooseFolder(
-                    context,
-                    loadFolders: widget.controller.folderContents,
-                    sources: const [],
-                  );
-                  if (mounted && selected != null) {
-                    setState(() => _destination = selected);
-                  }
-                }),
-        ),
         const Divider(height: 24),
         if (_export == null && sync.scheduler.supported) ...[
           const SizedBox(height: 20),
@@ -630,17 +644,18 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 ),
               ),
             ],
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Trust matching name, size and date'),
-              subtitle: const Text(
-                'Skip content checks when the filename, size and modification time match in the same folder. Different files can share these details. Off by default.',
+            if (!sync.mediaLibrary)
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Trust matching name, size and date'),
+                subtitle: const Text(
+                  'Skip content checks when the filename, size and modification time match in the same folder. Different files can share these details. Off by default.',
+                ),
+                value: _trustNameSize,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _trustNameSize = value),
               ),
-              value: _trustNameSize,
-              onChanged: _busy
-                  ? null
-                  : (value) => setState(() => _trustNameSize = value),
-            ),
           ],
         ),
         if (_pair case final pair?)
@@ -655,8 +670,8 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                       context: context,
                       builder: (dialog) => AlertDialog(
                         title: const Text('Remove backup rule?'),
-                        content: const Text(
-                          'This stops future backups and removes their history. Files stay on your phone and Nextcloud.',
+                        content: Text(
+                          'This stops future backups and removes their history. Files stay on your phone and ${sync.serviceName}.',
                         ),
                         actions: [
                           TextButton(

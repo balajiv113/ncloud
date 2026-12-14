@@ -83,8 +83,8 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
       builder: (dialog) => AlertDialog(
         scrollable: true,
         title: Text('Move ${file.name} to the phone’s trash?'),
-        content: const Text(
-          'There is no verified Nextcloud backup for this item. This may be your only copy. Removing it also affects synced photo libraries such as iCloud Photos.',
+        content: Text(
+          'There is no verified ${c.serviceName} backup for this item. This may be your only copy. Removing it also affects synced photo libraries such as iCloud Photos.',
         ),
         actions: [
           TextButton(
@@ -375,7 +375,7 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                               Text(
                                 _file.isVideo
                                     ? 'Video streams unless saved offline'
-                                    : 'Nextcloud · swipe up for details',
+                                    : '${widget.controller.serviceName} · swipe up for details',
                                 style: const TextStyle(
                                   color: Colors.white60,
                                   fontSize: 11,
@@ -427,7 +427,7 @@ class _AssetViewerState extends State<AssetViewer> with WidgetsBindingObserver {
                                             ),
                                           ),
                                   )
-                                else
+                                else if (widget.controller.capabilities.sharing)
                                   IconButton(
                                     tooltip: 'Share',
                                     onPressed: _file.readOnly

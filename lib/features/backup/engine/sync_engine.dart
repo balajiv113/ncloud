@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
+import '../archive/takeout_archive.dart';
 import '../platform/folder_access.dart';
 import '../state/sync_journal.dart';
 import 'adaptive_limit.dart';
@@ -215,7 +216,7 @@ class SyncEngine {
       ..toUpload = todo.length
       ..bytesTotal = todo.any((item) => item.entry.size < 0) ? 0 : _bytes(todo);
     _status('Preparing the destination');
-    await _ensureCloudRoot(session, pair);
+    if (client is! MediaLibraryProvider) await _ensureCloudRoot(session, pair);
     if (todo.isNotEmpty) {
       await _upload(session, pair, todo);
     }
@@ -259,6 +260,12 @@ class SyncEngine {
           continue;
         }
         if (!pair.rules.allows(child, contentType: item.contentType)) continue;
+        if (client is MediaLibraryProvider &&
+            !TakeoutArchive.isMedia(item.name) &&
+            !item.contentType.startsWith('image/') &&
+            !item.contentType.startsWith('video/')) {
+          continue;
+        }
         if (item.modified <= 0) {
           throw const FormatException(
             'The folder provider supplies no file modification date.',
@@ -384,7 +391,9 @@ class SyncEngine {
     }
     bool? exists;
     try {
-      exists = (await client.stat(session, pair.cloudRoot)) != null;
+      if (client is! MediaLibraryProvider) {
+        exists = (await client.stat(session, pair.cloudRoot)) != null;
+      }
     } on Object {
       // The preview is still useful without the server.
     }
@@ -437,7 +446,9 @@ class SyncEngine {
     try {
       // Files already in the cloud are settled first, so only the rest upload.
       _status('Checking cloud copies');
-      final settled = await worker.settleExisting(todo);
+      final settled = client is MediaLibraryProvider
+          ? <_Item>{}
+          : await worker.settleExisting(todo);
       todo.removeWhere(settled.contains);
       progress.note(
         '${progress.alreadyBackedUp + settled.length} already saved · ${todo.length} remaining',
@@ -745,6 +756,39 @@ class _Uploader {
         throw const FormatException(
           'The source changed while preparing it. Run again.',
         );
+      }
+      if (_client case final MediaLibraryProvider provider) {
+        // A photo server controls storage paths. Its own content hash and
+        // chunk acknowledgement replace WebDAV matching, moves and writes.
+        await engine._requireNetwork(pair);
+        final result = await _sendFile(
+          active,
+          lane,
+          () => provider.importMedia(
+            session,
+            file.name,
+            size,
+            () => copy.openRead(),
+            progress: meter.reached,
+            check: () => engine.check(pair),
+          ),
+        );
+        await _record(
+          item,
+          [result.id],
+          'media:${result.id}|$size',
+          null,
+          size,
+        );
+        _finishRow(item);
+        if (result.duplicate) {
+          _progress.wasOnServer(size, engine._clock());
+        } else {
+          _progress.uploaded(size, engine._clock());
+          limit.sent(size);
+        }
+        engine._tick();
+        return;
       }
       final fingerprint =
           item.fingerprint ??

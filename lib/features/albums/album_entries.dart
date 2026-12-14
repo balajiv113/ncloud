@@ -57,7 +57,7 @@ class AlbumEntry {
   String? get kindLabel => switch (kind) {
     AlbumKind.smart => 'Smart album',
     AlbumKind.shared => 'Shared with you',
-    AlbumKind.server => null,
+    AlbumKind.server => server?.automatic == true ? 'Automatic album' : null,
     AlbumKind.phone => 'Only on this phone',
   };
 }

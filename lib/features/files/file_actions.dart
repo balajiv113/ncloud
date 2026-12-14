@@ -172,7 +172,8 @@ Future<void> fileActions(
                   file.favorite ? Icons.favorite : Icons.favorite_border,
                   file.favorite ? 'Remove favorite' : 'Add favorite',
                 ),
-              if (!file.readOnly) ('link', Icons.link, 'Manage share links'),
+              if (!file.readOnly && c.capabilities.sharing)
+                ('link', Icons.link, 'Manage share links'),
               if (!file.readOnly && file.isMedia && c.canEditAlbums)
                 ('album', Icons.add_photo_alternate_outlined, 'Add to album'),
               if (file.id != null && c.activeCloudAlbum != null)
@@ -185,7 +186,7 @@ Future<void> fileActions(
                 ('rename', Icons.edit_outlined, 'Rename'),
               if (!file.readOnly && file.canMove != false)
                 ('move', Icons.drive_file_move_outlined, 'Move to folder'),
-              if (!file.readOnly)
+              if (!file.readOnly && c.capabilities.files)
                 ('copy', Icons.copy_outlined, 'Copy to folder'),
               ('details', Icons.info_outline, 'Details'),
               if (!file.readOnly && file.canDelete != false)
@@ -331,8 +332,8 @@ Future<void> showFileDetails(
             else if (!file.isDirectory)
               Text(
                 offline == null
-                    ? 'Nextcloud · not saved offline'
-                    : 'Nextcloud · saved offline',
+                    ? '${c.serviceName} · not saved offline'
+                    : '${c.serviceName} · saved offline',
               ),
           ],
         ),

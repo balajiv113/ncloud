@@ -83,7 +83,9 @@ List<TimelineSection> buildTimelineSections({
       final loaded = dayLoaded(day.id);
       final found = byDay.remove(day.id) ?? [];
       add(
-        DateTime(utc.year, utc.month, utc.day),
+        day.id == TimelineDay.undated
+            ? null
+            : DateTime(utc.year, utc.month, utc.day),
         found,
         loaded
             ? found.length

@@ -8,10 +8,12 @@ class SelectionBar extends StatelessWidget {
     required this.onAction,
     required this.onDone,
     this.allowAlbum = false,
+    this.allowFolders = true,
   });
 
   final bool busy;
   final bool allowAlbum;
+  final bool allowFolders;
 
   /// Receives `favorite`, `move`, `copy` or `delete`.
   final ValueChanged<String> onAction;
@@ -35,12 +37,14 @@ class SelectionBar extends StatelessWidget {
                   'Add selected to album',
                   Icons.add_photo_alternate_outlined,
                 ),
-              (
-                'move',
-                'Move selected to album',
-                Icons.drive_file_move_outlined,
-              ),
-              ('copy', 'Copy selected to album', Icons.copy_outlined),
+              if (allowFolders)
+                (
+                  'move',
+                  'Move selected to album',
+                  Icons.drive_file_move_outlined,
+                ),
+              if (allowFolders)
+                ('copy', 'Copy selected to album', Icons.copy_outlined),
               ('delete', 'Delete selected', Icons.delete_outline),
             ])
               IconButton(

@@ -11,7 +11,9 @@ Future<bool> editAlbum(
 ]) async {
   if (controller.busy || !controller.canEditAlbums) return false;
   final owner = controller.account;
-  final albums = controller.nativeAlbums.where((a) => !a.shared).toList();
+  final albums = controller.nativeAlbums
+      .where((a) => !a.shared && !a.automatic)
+      .toList();
   final choice = files.isEmpty
       ? -1
       : await showModalBottomSheet<int>(

@@ -74,6 +74,11 @@ class AppController extends ChangeNotifier implements StatusSink {
   final SessionStore store;
 
   final CloudBackend client;
+  bool get mediaLibrary => client is MediaLibraryProvider;
+  String get serviceName => switch (client) {
+    final MediaLibraryProvider provider => provider.serviceName,
+    _ => 'Nextcloud',
+  };
 
   /// Optional persistent cache; tests run purely in memory without it.
   final LocalCache? cache;
@@ -493,8 +498,8 @@ class AppController extends ChangeNotifier implements StatusSink {
     final current = account;
     if (current != null) {
       if (!current.sameOwner(result)) {
-        throw const CloudException(
-          'Choose the same Nextcloud account to reconnect. Your saved login has not changed.',
+        throw CloudException(
+          'Choose the same $serviceName account to reconnect. Your saved login has not changed.',
         );
       }
       if (busy || _services.createdBackup?.busy == true) {
@@ -579,6 +584,9 @@ class AppController extends ChangeNotifier implements StatusSink {
       await step(backup.disconnect);
       await step(backup.wipe);
     }
+    if (client case final MediaLibraryProvider provider) {
+      if (account case final session?) await provider.signOut(session);
+    }
     await step(store.clear);
     await step(() async {
       final downloads = Directory(
@@ -630,6 +638,7 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Photos and videos found anywhere in the library for the search on screen.
   List<CloudFile> serverSearchResults = const [];
+  String? serverSearchText;
   String? serverSearchError;
   bool serverSearching = false;
   int _serverSearchRun = 0;
@@ -637,6 +646,7 @@ class AppController extends ChangeNotifier implements StatusSink {
   /// Searches the whole library on the server for [query], when the backend
   /// can search. Results from an older search or another account are dropped.
   Future<void> searchServer(String query) async {
+    serverSearchText = null;
     final run = ++_serverSearchRun;
     final session = account;
     final CloudSearch? searcher = client is CloudSearch
@@ -664,6 +674,7 @@ class AppController extends ChangeNotifier implements StatusSink {
         return;
       }
       serverSearchResults = found;
+      serverSearchText = text;
     } catch (e) {
       if (_disposed || run != _serverSearchRun) return;
       serverSearchError = errorMessage(e);
@@ -987,7 +998,7 @@ class AppController extends ChangeNotifier implements StatusSink {
       if (known == null) return null;
       file = known;
     }
-    return _originalTransfers.offlineCopy(session, file);
+    return _originalTransfers.offlineCopy(session, _savedVersion(file) ?? file);
   }
 
   /// Prepares either a saved original or an authenticated seekable stream.
@@ -1001,7 +1012,10 @@ class AppController extends ChangeNotifier implements StatusSink {
     }
     final copy = preferStream
         ? null
-        : await _originalTransfers.playbackCopy(session, file);
+        : await _originalTransfers.playbackCopy(
+            session,
+            _savedVersion(file) ?? file,
+          );
     if (_disposed || !identical(account, session)) {
       throw const CloudException('The account changed. Open this video again.');
     }

@@ -32,7 +32,7 @@ class SettingsScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Nextcloud account'),
+                  Text('${controller.serviceName} account'),
                   const SizedBox(height: 16),
                   Text(
                     controller.account?.displayName ?? 'Disconnected',
@@ -77,24 +77,25 @@ class SettingsScreen extends StatelessWidget {
             ),
           if (Platform.isAndroid || Platform.isIOS)
             PhonePhotosTile(controller: controller),
-          ListTile(
-            leading: const Icon(Icons.folder_outlined),
-            title: const Text('Photo source'),
-            subtitle: Text('/${controller.photoRoot.join('/')}'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: controller.busy
-                ? null
-                : () async {
-                    final path = await chooseFolder(
-                      context,
-                      loadFolders: controller.folderContents,
-                      sources: const [],
-                    );
-                    if (path != null && context.mounted) {
-                      await controller.setPhotoRoot(path);
-                    }
-                  },
-          ),
+          if (controller.capabilities.files)
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('Photo source'),
+              subtitle: Text('/${controller.photoRoot.join('/')}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: controller.busy
+                  ? null
+                  : () async {
+                      final path = await chooseFolder(
+                        context,
+                        loadFolders: controller.folderContents,
+                        sources: const [],
+                      );
+                      if (path != null && context.mounted) {
+                        await controller.setPhotoRoot(path);
+                      }
+                    },
+            ),
           ListTile(
             leading: const Icon(Icons.offline_pin_outlined),
             title: const Text('Offline files'),
@@ -193,9 +194,9 @@ class SettingsScreen extends StatelessWidget {
                     final yes = await showDialog<bool>(
                       context: context,
                       builder: (context) => AlertDialog(
-                        title: const Text('Sign out of Nextcloud?'),
-                        content: const Text(
-                          'This removes saved logins, backup settings and downloaded files from this device. Your phone photos and files on Nextcloud stay in place.',
+                        title: Text('Sign out of ${controller.serviceName}?'),
+                        content: Text(
+                          'This removes saved logins, backup settings and downloaded files from this device. Your phone photos and files on ${controller.serviceName} stay in place.',
                         ),
                         actions: [
                           TextButton(

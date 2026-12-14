@@ -34,10 +34,14 @@ class TimelineFetcher {
   ) async {
     final days = listing.days;
     if (days == null) return _page(listing, session, query);
-    final ids = chooseDayBatch([
-      for (final day in days)
-        if (!listing.loaded.contains(day.id)) day,
-    ], limit: query.dayBatchLimit);
+    final ids = chooseDayBatch(
+      [
+        for (final day in days)
+          if (!listing.loaded.contains(day.id)) day,
+      ],
+      limit: query.dayBatchLimit,
+      maxDays: client is MediaLibraryProvider ? 12 : 120,
+    );
     if (ids.isEmpty) return const FetchedPage([]);
     return fetchDays(listing, session, query, ids, storeKey);
   }

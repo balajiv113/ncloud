@@ -3,17 +3,17 @@ Effective December 14, 2026
 
 Where your data goes
 
-nCloud is a client for the Nextcloud server you choose. It has no separate nCloud account or developer-operated storage service. It does not include advertising, tracking or automatic analytics. The developer does not receive your library or sign-in details when you use the app.
+nCloud is a client for the Nextcloud or LibrePhotos server you choose. It has no separate nCloud account or developer-operated storage service. It does not include advertising, tracking or automatic analytics. The developer does not receive your library or sign-in details when you use the app.
 
-Signing in and using Nextcloud
+Signing in and using your server
 
-nCloud connects directly to your server. Your server processes sign-in requests, file names and content, metadata, searches and changes you make. The server can see your IP address and requests. Server retention, access, trash and sharing policies are controlled by your server operator. Links you create and files you share can be accessed by their recipients according to the settings you choose.
+nCloud connects directly to your server. Your server processes sign-in requests, file names and content, metadata, searches and changes you make. The server can see your IP address and requests. Server retention, access, trash and sharing policies are controlled by your server operator. Links you create and files you share can be accessed by their recipients according to the settings you choose. For LibrePhotos, your password is sent to your chosen server at login. The app saves access and refresh tokens instead of the password. Signing out attempts to revoke the refresh token on the server and clears the local login.
 
 Photos, videos and imports
 
 nCloud uses the photo and folder access you grant to display originals, identify backup status, and upload the items covered by your backup rules. You can change photo permissions in device settings. On Android, Drive also supports one-time uploads using the system picker without granting full library access. Scheduled backups may run when the app is not open. Uploads can include embedded information such as capture dates and GPS coordinates. Android photo location access preserves GPS metadata; nCloud does not request your live GPS position. Photo export archives are prepared on your device. Their JSON and ZIP files are not uploaded as part of the import. The app checks available space locally to prepare imports.
 
-Originals stay on the device by default. You can choose to remove verified uploads, including automatically for an enabled photo backup. System trash and cloud photo synchronization may affect other devices. Deleting a server original is a separate action.
+Originals stay on the device by default. For Nextcloud you can choose to remove verified uploads, including automatically for an enabled photo backup. LibrePhotos uploads leave originals on the device. System trash and cloud photo synchronization may affect other devices. Deleting a server original is a separate action.
 
 Maps
 

@@ -284,7 +284,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
         ),
         content: Text(
           PreparedImport.matches(pair)
-              ? 'This clears the local import history, date report and any remaining prepared copies. Your original ZIP and Nextcloud files are kept.'
+              ? 'This clears the local import history, date report and any remaining prepared copies. Your original ZIP and ${sync.serviceName} files are kept.'
               : 'This removes the backup rule. Nothing is deleted from your phone or your server.',
         ),
         actions: [
@@ -440,7 +440,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                   Semantics(
                     header: true,
                     child: Text(
-                      'Back up to Nextcloud',
+                      'Back up to ${sync.serviceName}',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(fontWeight: FontWeight.bold),
@@ -542,7 +542,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
                     _ => _backUpAgain(pair),
                   },
                   itemBuilder: (_) => [
-                    if (pair.directDestination && PreparedImport.matches(pair))
+                    if (!sync.mediaLibrary &&
+                        pair.directDestination &&
+                        PreparedImport.matches(pair))
                       const PopupMenuItem(
                         value: 'dates',
                         child: Text('Check uploaded dates'),
@@ -573,7 +575,9 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
               ],
             ),
             Text(
-              pair.oneTime
+              sync.mediaLibrary
+                  ? 'Destination: ${sync.serviceName} library'
+                  : pair.oneTime
                   ? 'Destination: /${pair.cloudRoot.join('/')}'
                   : '${pair.folder.name} → /${pair.cloudRoot.join('/')}',
               style: Theme.of(context).textTheme.bodyMedium,
@@ -670,14 +674,17 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             if (!active && state?['status'] == 'success')
               Wrap(
                 children: [
-                  TextButton.icon(
-                    icon: const Icon(Icons.folder_outlined),
-                    label: const Text('Open in Drive'),
-                    onPressed: () {
-                      widget.controller.open(DriveTarget(pair.cloudRoot));
-                      Navigator.of(context).popUntil((route) => route.isFirst);
-                    },
-                  ),
+                  if (!sync.mediaLibrary)
+                    TextButton.icon(
+                      icon: const Icon(Icons.folder_outlined),
+                      label: const Text('Open in Drive'),
+                      onPressed: () {
+                        widget.controller.open(DriveTarget(pair.cloudRoot));
+                        Navigator.of(
+                          context,
+                        ).popUntil((route) => route.isFirst);
+                      },
+                    ),
                   if (sync.canRemoveFromPhone(pair))
                     TextButton.icon(
                       icon: const Icon(Icons.phone_android),
@@ -714,7 +721,7 @@ class _FolderBackupScreenState extends State<FolderBackupScreen> {
             if (!active && state?['errorCode'] == 'reconnect')
               TextButton(
                 onPressed: () => reconnect(context, widget.controller),
-                child: const Text('Reconnect Nextcloud'),
+                child: Text('Reconnect ${sync.serviceName}'),
               ),
             if (state?['error'] case final String message when !live)
               Padding(

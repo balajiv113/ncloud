@@ -169,20 +169,22 @@ class LibraryWarmUp {
           ),
       ]);
       if (days != null && days.isNotEmpty) {
+        final dated = days
+            .map((d) => d.id)
+            .where((id) => id != TimelineDay.undated);
         final span = [
-          for (final day in [
-            days.map((d) => d.id).reduce(math.min),
-            days.map((d) => d.id).reduce(math.max),
-          ])
-            DateTime.fromMillisecondsSinceEpoch(
-              day * 86400000,
-              isUtc: true,
-            ).year,
+          if (dated.isNotEmpty)
+            for (final day in [dated.reduce(math.min), dated.reduce(math.max)])
+              DateTime.fromMillisecondsSinceEpoch(
+                day * 86400000,
+                isUtc: true,
+              ).year,
         ];
         final count = days.fold(0, (sum, d) => sum + d.count);
-        index =
-            '$count photos · '
-            '${span.first == span.last ? span.first : span.join('–')}';
+        index = span.isEmpty
+            ? '$count photos'
+            : '$count photos · '
+                  '${span.first == span.last ? span.first : span.join('–')}';
       }
       if (days != null) {
         final today = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;

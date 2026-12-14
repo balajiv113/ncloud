@@ -15,7 +15,7 @@ Uri normalizeServer(String input) {
       uri.hasQuery ||
       uri.hasFragment) {
     throw const FormatException(
-      'Enter the full Nextcloud address starting with https://, including any server subfolder.',
+      'Enter the full server address starting with https://, including any server subfolder.',
     );
   }
   final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
@@ -131,6 +131,7 @@ class CloudFile {
   final OnPhone? onPhone;
   bool get isLive => liveId != null;
   DateTime? get timelineDate {
+    if (captureDay == TimelineDay.undated) return null;
     if (captureDay case final day?) {
       final date = DateTime.fromMillisecondsSinceEpoch(
         day * 86400000,
@@ -288,6 +289,7 @@ class CloudAlbum {
     required this.count,
     this.coverId,
     this.shared = false,
+    this.automatic = false,
   });
   final String name;
 
@@ -296,6 +298,7 @@ class CloudAlbum {
   final int count;
   final String? coverId;
   final bool shared;
+  final bool automatic;
 
   Map<String, dynamic> toJson() => {
     'name': name,
@@ -303,6 +306,7 @@ class CloudAlbum {
     'count': count,
     'coverId': coverId,
     'shared': shared,
+    if (automatic) 'automatic': true,
   };
 
   factory CloudAlbum.fromJson(Map<String, dynamic> json) => CloudAlbum(
@@ -311,6 +315,7 @@ class CloudAlbum {
     count: json['count'] as int,
     coverId: json['coverId'] as String?,
     shared: json['shared'] as bool,
+    automatic: json['automatic'] == true,
   );
 
   /// The cover as a file known only by id; its revision and path are unknown
@@ -357,6 +362,7 @@ class OnPhone {
 }
 
 class TimelineDay {
+  static const undated = -719162;
   const TimelineDay(this.id, this.count);
 
   /// Calendar day as a count of days since the UTC Unix epoch.

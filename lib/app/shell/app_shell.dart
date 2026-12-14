@@ -357,12 +357,29 @@ class _AppShellState extends State<AppShell>
     }
   }
 
-  List<CloudFile> get _visible => _view.visibleFiles(
-    _view.query.isEmpty ? c.timelineItems : _withServerResults(c.timelineItems),
-    drive: _drive,
-    driveSort: c.preferences.driveSort,
-    collection: _collection,
-  );
+  bool get _serverMatches =>
+      c.mediaLibrary &&
+      c.target is TimelineTarget &&
+      _view.query.trim().isNotEmpty &&
+      _view.query.trim() == c.serverSearchText;
+
+  List<CloudFile> get _visible => _serverMatches
+      ? filterAndSortFiles(
+          c.serverSearchResults,
+          query: '',
+          filter: _view.filter,
+          sort: _view.sort,
+          drive: false,
+          collection: false,
+        )
+      : _view.visibleFiles(
+          _view.query.isEmpty
+              ? c.timelineItems
+              : _withServerResults(c.timelineItems),
+          drive: _drive,
+          driveSort: c.preferences.driveSort,
+          collection: _collection,
+        );
 
   List<CloudFile> _withServerResults(List<CloudFile> items) {
     if (_album || c.destination == Destination.sharedFolder) return items;
@@ -488,7 +505,8 @@ class _AppShellState extends State<AppShell>
     );
     final allSelected =
         _view.selecting &&
-        (!c.hasMore ||
+        (_serverMatches ||
+            !c.hasMore ||
             _completeSelection != null &&
                 _completeSelection!.every(
                   (f) => _view.selected.containsKey(f.key),
@@ -734,7 +752,7 @@ class _AppShellState extends State<AppShell>
                                     leading: const Icon(
                                       Icons.cloud_off_outlined,
                                     ),
-                                    title: const Text('Nextcloud unavailable'),
+                                    title: Text('${c.serviceName} unavailable'),
                                     subtitle: Text(
                                       c.items.isEmpty
                                           ? 'Retrying automatically.'
@@ -771,7 +789,7 @@ class _AppShellState extends State<AppShell>
                                   child: Center(
                                     child: FilledButton(
                                       onPressed: () => reconnect(context, c),
-                                      child: const Text('Reconnect Nextcloud'),
+                                      child: Text('Reconnect ${c.serviceName}'),
                                     ),
                                   ),
                                 ),
@@ -887,9 +905,14 @@ class _AppShellState extends State<AppShell>
             ),
           ),
         ),
-        floatingActionButton: _drive && !_view.selecting && !c.offline
+        floatingActionButton:
+            (_drive || (c.mediaLibrary && c.target is TimelineTarget)) &&
+                !_view.selecting &&
+                !c.offline
             ? FloatingActionButton(
-                tooltip: 'Add files',
+                tooltip: c.mediaLibrary
+                    ? 'Upload photos and videos'
+                    : 'Add files',
                 onPressed: c.busy ? null : () => showAddFiles(context, c),
                 child: const Icon(Icons.add),
               )
@@ -931,6 +954,7 @@ class _AppShellState extends State<AppShell>
               )
             : _view.selecting
             ? SelectionBar(
+                allowFolders: c.capabilities.files,
                 allowAlbum:
                     c.canEditAlbums &&
                     _view.selected.values.every(
@@ -1071,8 +1095,8 @@ class _AppShellState extends State<AppShell>
       });
       return;
     }
-    if (_drive || !c.hasMore) {
-      setState(() => _view.toggleAll(visible, false));
+    if (_drive || !c.hasMore || _serverMatches) {
+      setState(() => _view.toggleAll(visible, all));
       return;
     }
     final target = c.target;
@@ -1172,7 +1196,8 @@ class _AppShellState extends State<AppShell>
     albumHome: _albumHome,
     showPeople: _view.showPeople,
     captureDates: c.timelineIndexAvailable == true,
-    timeline: c.target is TimelineTarget,
+    timeline: c.target is TimelineTarget && c.capabilities.files,
+    allowSource: c.capabilities.files,
     photoRoot: c.target is TimelineTarget
         ? c.account?.photoRoot ?? const []
         : c.photoRoot,

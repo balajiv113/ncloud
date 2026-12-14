@@ -102,6 +102,20 @@ class AlbumCatalogue {
 
   Future<void> _discover(Account session, {required bool refresh}) async {
     final generation = ++_version;
+    if (client is MediaLibraryProvider) {
+      discovering = true;
+      error = null;
+      onChanged();
+      try {
+        await _loadServerAlbums(session, generation);
+      } finally {
+        if (_current(generation, session)) {
+          discovering = false;
+          onChanged();
+        }
+      }
+      return;
+    }
     if (session.photoRoot == null && autoRoot == null) {
       final sourceKey = 'album-source|${session.storageKey}';
       final saved = await cache?.readDocument(sourceKey);

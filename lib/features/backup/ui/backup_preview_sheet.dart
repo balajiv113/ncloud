@@ -271,7 +271,9 @@ class _Body extends StatelessWidget {
         ),
         _Line(
           Icons.folder_outlined,
-          p.destinationExists == false
+          sync.mediaLibrary
+              ? 'Goes to your ${sync.serviceName} library'
+              : p.destinationExists == false
               ? '/${pair.cloudRoot.join('/')} will be created on your server'
               : 'Goes to /${pair.cloudRoot.join('/')} on your server',
           show: !p.isEmpty,
@@ -307,7 +309,9 @@ class _Body extends StatelessWidget {
         if (!p.isEmpty) ...[
           const SizedBox(height: 12),
           Text(
-            pair.removeAfterUpload
+            sync.mediaLibrary
+                ? 'Existing media is skipped by content. Device originals are kept. The server may take time to index uploads.'
+                : pair.removeAfterUpload
                 ? 'Remove from device after upload is on. Newly uploaded originals go to device trash after verification. Files already on Nextcloud stay on your phone.'
                 : 'Matching copies are skipped. Nothing is deleted from your phone or Nextcloud.',
             style: theme.textTheme.bodySmall,

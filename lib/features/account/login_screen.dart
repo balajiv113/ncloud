@@ -38,7 +38,9 @@ class LoginScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.reconnecting = false,
+    this.onSwitch,
   });
+  final VoidCallback? onSwitch;
   final AppController controller;
   final bool reconnecting;
 
@@ -126,8 +128,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     header: true,
                     child: Text(
                       widget.reconnecting
-                          ? 'Reconnect Nextcloud'
-                          : 'Sign in to Nextcloud',
+                          ? 'Reconnect ${c.serviceName}'
+                          : 'Sign in to ${c.serviceName}',
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         letterSpacing: -.8,
@@ -138,6 +140,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text(
                     widget.reconnecting
                         ? 'Sign in again as ${c.account?.displayName}. Your backups, photo source and offline files stay on this device.'
+                        : c.mediaLibrary
+                        ? 'Enter your LibrePhotos server address and sign in with your username and password.'
                         : 'Enter your server address, then approve access in your browser.',
                     style: theme.textTheme.bodyLarge?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
@@ -157,25 +161,67 @@ class _LoginScreenState extends State<LoginScreen> {
                     maxLines: widget.reconnecting ? null : 1,
                     enabled: !c.signingIn,
                     keyboardType: TextInputType.url,
-                    textInputAction: TextInputAction.go,
-                    onSubmitted: (_) => _connect(),
+                    textInputAction: c.mediaLibrary
+                        ? TextInputAction.next
+                        : TextInputAction.go,
+                    onSubmitted: c.mediaLibrary ? null : (_) => _connect(),
                     autocorrect: false,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Server address',
-                      hintText: 'HTTPS address of your Nextcloud server',
-                      prefixIcon: Icon(Icons.lock_outline),
+                      hintText: 'HTTPS address of your ${c.serviceName} server',
+                      prefixIcon: const Icon(Icons.lock_outline),
                     ),
                   ),
                   const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: c.signingIn ? null : _connect,
-                    iconAlignment: IconAlignment.end,
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    label: const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: Text('Connect server'),
+                  if (c.mediaLibrary) ...[
+                    TextField(
+                      controller: _user,
+                      enabled: !c.signingIn,
+                      autocorrect: false,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(labelText: 'Username'),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _password,
+                      enabled: !c.signingIn,
+                      obscureText: !_showPassword,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      autofillHints: const [AutofillHints.password],
+                      onSubmitted: (_) => _usePassword(),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        suffixIcon: IconButton(
+                          tooltip: _showPassword
+                              ? 'Hide password'
+                              : 'Show password',
+                          icon: Icon(
+                            _showPassword
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                          ),
+                          onPressed: () =>
+                              setState(() => _showPassword = !_showPassword),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: c.signingIn ? null : _usePassword,
+                      child: const Text('Sign in'),
+                    ),
+                  ] else
+                    FilledButton.icon(
+                      onPressed: c.signingIn ? null : _connect,
+                      iconAlignment: IconAlignment.end,
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text('Connect server'),
+                      ),
+                    ),
                   if (c.signingIn) ...[
                     const SizedBox(height: 16),
                     const LinearProgressIndicator(),
@@ -198,57 +244,67 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  ExpansionTile(
-                    title: const Text('Use an app password instead'),
-                    shape: const Border(),
-                    tilePadding: EdgeInsets.zero,
-                    children: [
-                      const Text(
-                        'Create an app password in your server’s security settings. Never use your main password.',
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _user,
-                        textInputAction: TextInputAction.next,
-                        enabled: !c.signingIn,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Username or login email',
+                  if (!c.mediaLibrary)
+                    ExpansionTile(
+                      title: const Text('Use an app password instead'),
+                      shape: const Border(),
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        const Text(
+                          'Create an app password in your server’s security settings. Never use your main password.',
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _password,
-                        enabled: !c.signingIn,
-                        obscureText: !_showPassword,
-                        onSubmitted: (_) => _usePassword(),
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        decoration: InputDecoration(
-                          labelText: 'App password',
-                          suffixIcon: IconButton(
-                            tooltip: _showPassword
-                                ? 'Hide password'
-                                : 'Show password',
-                            icon: Icon(
-                              _showPassword
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                            ),
-                            onPressed: () =>
-                                setState(() => _showPassword = !_showPassword),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _user,
+                          textInputAction: TextInputAction.next,
+                          enabled: !c.signingIn,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Username or login email',
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _password,
+                          enabled: !c.signingIn,
+                          obscureText: !_showPassword,
+                          onSubmitted: (_) => _usePassword(),
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: InputDecoration(
+                            labelText: 'App password',
+                            suffixIcon: IconButton(
+                              tooltip: _showPassword
+                                  ? 'Hide password'
+                                  : 'Show password',
+                              icon: Icon(
+                                _showPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                              onPressed: () => setState(
+                                () => _showPassword = !_showPassword,
+                              ),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: c.signingIn ? null : _usePassword,
+                          child: const Text('Sign in with app password'),
+                        ),
+                      ],
+                    ),
+                  if (widget.onSwitch != null && !widget.reconnecting)
+                    OutlinedButton.icon(
+                      onPressed: c.signingIn ? null : widget.onSwitch,
+                      icon: const Icon(Icons.swap_horiz),
+                      label: Text(
+                        c.mediaLibrary ? 'Use Nextcloud' : 'Use LibrePhotos',
                       ),
-                      TextButton(
-                        onPressed: c.signingIn ? null : _usePassword,
-                        child: const Text('Sign in with app password'),
-                      ),
-                    ],
-                  ),
+                    ),
                   const SizedBox(height: 24),
                   Text(
-                    'Your files go directly to your Nextcloud server.',
+                    'Your files go directly to your ${c.serviceName} server.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
