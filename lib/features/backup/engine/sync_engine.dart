@@ -315,8 +315,8 @@ class SyncEngine {
         final receipt = receipts[item.key];
         if (receipt != null &&
             receipt.version == version &&
-            (pair.trustNameSize ||
-                !receipt.targetVersion.startsWith('metadata:'))) {
+            (!receipt.metadataOnly ||
+                (pair.trustNameSize && receipt.fingerprint != null))) {
           backedUp.add(item);
           continue;
         }
@@ -934,7 +934,7 @@ class _Uploader {
     _Meter meter,
   ) async {
     final before = item.previous;
-    if (before == null) return false;
+    if (before == null || before.metadataOnly) return false;
     if (before.fingerprint == fingerprint) {
       await _record(
         item,
@@ -942,6 +942,7 @@ class _Uploader {
         before.targetVersion,
         fingerprint,
         size,
+        verifiedRevision: before.verifiedRevision,
       );
       _finishRow(item);
       _progress.wasOnServer(size, engine._clock());
@@ -1018,7 +1019,7 @@ class _Uploader {
     ];
     final others = [
       for (final r in known)
-        if (_pathKey(r.path) != item.key) r,
+        if (!r.metadataOnly && _pathKey(r.path) != item.key) r,
     ];
     if (others.isEmpty) return false;
     final stillThere = others.where(
@@ -1032,6 +1033,7 @@ class _Uploader {
         original.targetVersion,
         fingerprint,
         size,
+        verifiedRevision: original.verifiedRevision,
       );
       _finishRow(item);
       _progress.wasOnServer(size, engine._clock());
@@ -1088,12 +1090,18 @@ class _Uploader {
     return true;
   }
 
-  /// A listing can settle an opted-in metadata match without opening either
-  /// original. Never let such a receipt authorize a move, replacement, phone
-  /// cleanup or deduplication by fingerprint. Strict mode rechecks it.
-  Future<bool> _trustListed(_Item item, RemoteChecksum? file, int size) async {
+  /// Keep the local hash for later verification, but never treat it as proof
+  /// of the remote content. Strict mode still checks the server copy.
+  Future<bool> _trustListed(
+    _Item item,
+    RemoteChecksum? file,
+    int size,
+    String fingerprint,
+  ) async {
     if (!pair.trustNameSize ||
-        item.previous != null ||
+        (item.previous != null &&
+            (!item.previous!.metadataOnly ||
+                item.previous!.version != item.entry.version)) ||
         file == null ||
         size < 0 ||
         file.size != size ||
@@ -1103,7 +1111,13 @@ class _Uploader {
             1000) {
       return false;
     }
-    await _record(item, item.path, 'metadata:${file.etag}|$size', null, size);
+    await _record(
+      item,
+      item.path,
+      'metadata:${file.etag}|$size',
+      fingerprint,
+      size,
+    );
     _finishRow(item);
     _progress.wasOnServer(size, engine._clock());
     return true;
@@ -1120,11 +1134,10 @@ class _Uploader {
     ]);
     final twin = folder?.bySha1[fingerprint];
     final sameNamed = folder?.byName[path.last];
-    // PhotoKit may only reveal the local size after export. At that point
-    // prefer an available checksum over any metadata shortcut.
+    // Prefer an available checksum over any metadata shortcut.
     if (twin == null &&
         sameNamed?.sha1 == null &&
-        await _trustListed(item, sameNamed, size)) {
+        await _trustListed(item, sameNamed, size, fingerprint)) {
       return true;
     }
     // Verify at most one copy without a checksum, preferring the same name.
@@ -1155,6 +1168,7 @@ class _Uploader {
         '${here.etag}|${here.size}',
         fingerprint,
         size,
+        verifiedRevision: here.etag,
       );
       _finishRow(item);
       _progress.wasOnServer(size, engine._clock());
@@ -1171,7 +1185,6 @@ class _Uploader {
     final settled = <_Item>{};
     var kept = 0;
     var bytes = 0;
-    // Cheap listing comparisons need not wait for the network or a hash slot.
     await runConcurrently(items, limit.max, (item) async {
       await engine._requireNetwork(pair);
       try {
@@ -1211,7 +1224,6 @@ class _Uploader {
     ]);
     if (folder == null) return false;
     final sameNamed = folder.byName[item.path.last];
-    if (await _trustListed(item, sameNamed, expected)) return true;
     if (expected < 0 ? sameNamed == null : !folder.sizes.contains(expected)) {
       return false;
     }
@@ -1386,6 +1398,7 @@ class _Uploader {
     String? fingerprint,
     int size, {
     bool uploaded = false,
+    String? verifiedRevision,
   }) async {
     _pending.add(
       Receipt(
@@ -1393,7 +1406,9 @@ class _Uploader {
         version: item.entry.version,
         target: target,
         targetVersion: version,
-        verifiedRevision: uploaded ? version.split('|').first : null,
+        verifiedRevision: uploaded
+            ? version.split('|').first
+            : verifiedRevision,
         cleanupId:
             uploaded &&
                 pair.removeAfterUpload &&

@@ -63,9 +63,8 @@ class FolderPair {
   /// Offer device trash confirmation for newly uploaded phone originals.
   final bool removeAfterUpload;
 
-  /// Whether a cloud file with the same name, size and modification time counts as
-  /// the same photo without being read. Off by default: names and sizes can
-  /// repeat for different photos, so this is an explicit choice.
+  /// Skip the remote download for matching name, size and modification time
+  /// when the server has no checksum. The phone copy is still hashed.
   final bool trustNameSize;
   DateTime? lastRun;
   final SyncRules rules;

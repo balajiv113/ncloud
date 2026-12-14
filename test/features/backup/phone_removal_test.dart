@@ -464,6 +464,40 @@ void main() {
       },
     );
 
+    test(
+      'old metadata matches get a local checksum and wait for server proof',
+      () async {
+        trustNameSize = true;
+        const path = ['Trips', 'a.jpg'];
+        const remote = 'Backup/Camera/Trips/a.jpg';
+        final data = bytes(7);
+        device.add('Trips/a.jpg', data);
+        server.put(
+          remote,
+          data,
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
+        await journal.confirm(
+          'p',
+          path,
+          device.entries['Trips/a.jpg']!.version,
+          path,
+          'metadata:"1"|6',
+          size: data.length,
+        );
+        await run();
+        expect((await plan()).kept.single.reason, KeepReason.needsDownload);
+        await run();
+        expect(device.exports, 1);
+        server.put(remote, data, sha1: sha1Of(data));
+        final checked = await plan();
+        expect(checked.removable.single.receipt.fingerprint, sha1Of(data));
+        expect((await remove(checked)).removed, 1);
+        expect(server.downloads, 0);
+        expect(server.uploads, 0);
+      },
+    );
+
     test('changing a streamed copy before trash prevents removal', () async {
       trustNameSize = true;
       server.dropFingerprints = true;

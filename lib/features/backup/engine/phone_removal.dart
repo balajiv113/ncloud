@@ -298,10 +298,9 @@ Future<RemovalPlan> verify({
         return;
       }
       final parent = receipt.target.take(receipt.target.length - 1).toList();
-      if (receipt.targetVersion.startsWith('metadata:')) {
+      if (receipt.metadataOnly && receipt.fingerprint == null) {
         reasons[key] = KeepReason.notBackedUp;
-        details[key] =
-            'Only metadata matched. Turn off matching by name, size and date and run backup to verify content.';
+        details[key] = 'Run backup again to calculate the phone checksum.';
         return;
       }
       final folder = await folders.putIfAbsent(
@@ -329,7 +328,8 @@ Future<RemovalPlan> verify({
       // Legacy metadata matching could store a local fingerprint without
       // comparing the remote bytes. Only trust a proven revision in that mode.
       final expected =
-          receipt.verifiedRevision ?? (pair.trustNameSize ? null : parts.first);
+          receipt.verifiedRevision ??
+          (pair.trustNameSize || receipt.metadataOnly ? null : parts.first);
       if (_bare(expected).isEmpty ||
           expected!.startsWith('W/') ||
           _bare(onServer.etag) != _bare(expected) ||
@@ -507,7 +507,7 @@ Future<RemovalResult> trashUploaded({
           receipt.version == e.version &&
           receipt.cleanupId == (e.id ?? '') &&
           receipt.fingerprint != null &&
-          !receipt.targetVersion.startsWith('metadata:');
+          !receipt.metadataOnly;
     }
 
     final blocked = {

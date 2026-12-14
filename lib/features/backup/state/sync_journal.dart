@@ -611,6 +611,7 @@ class Receipt {
   final String version;
   final List<String> target;
   final String targetVersion;
+  bool get metadataOnly => targetVersion.startsWith('metadata:');
   final String? fingerprint;
   final int? size;
 
