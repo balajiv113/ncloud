@@ -19,7 +19,11 @@ RESOURCE_BUNDLES = {
 
 
 def validate(app):
-    if not (app / 'PrivacyInfo.xcprivacy').is_file():
+    # RunnerTests is embedded after Runner's build phase. It has its own SDK
+    # resources, but the app-level manifest belongs only to Runner.app.
+    if not app.is_dir():
+        raise ValueError(f'Missing target bundle: {app}')
+    if app.suffix != '.xctest' and not (app / 'PrivacyInfo.xcprivacy').is_file():
         raise ValueError(f'Missing app privacy manifest in {app}')
     for path in app.rglob('PrivacyInfo.xcprivacy'):
         raw = path.read_bytes()

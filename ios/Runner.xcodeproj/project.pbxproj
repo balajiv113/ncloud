@@ -213,6 +213,7 @@
 				331C807D294A63A400263BE5 /* Sources */,
 				331C807F294A63A400263BE5 /* Resources */,
 				C89DCB3BEE4DB36F8E2E4EFC /* Frameworks */,
+				D20D12120001000000000004 /* Validate XCTest privacy manifests */,
 			);
 			buildRules = (
 			);
@@ -344,6 +345,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		D20D12120001000000000004 /* Validate XCTest privacy manifests */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/validate_manifests.py",);
+			name = "Validate XCTest privacy manifests";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "python3 \"$SRCROOT/validate_manifests.py\"\n";
+		};
 		D20D12120001000000000003 /* Validate bundled privacy manifests */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
