@@ -26,6 +26,15 @@ env:
   FLUTTER_VERSION: '3.50.1'
 
 jobs:
+  store-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: bash tool/check_stores.sh
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -138,6 +147,11 @@ jobs:
           echo "Release APK build: ${elapsed}s"
           echo "### Android release APK" >> "$GITHUB_STEP_SUMMARY"
           echo "Build time: **${elapsed} seconds** (excluding tests and cache restore/save)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify 16 KB APK and native library alignment
+        run: |
+          zipalign=$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -1)
+          "$zipalign" -c -P 16 4 build/app/outputs/flutter-apk/app-release.apk
+          python3 tool/check_android_alignment.py build/app/outputs/flutter-apk/app-release.apk
       - name: Verify APK uses the cached preview signer
         run: |
           set -euo pipefail
@@ -166,6 +180,7 @@ jobs:
         run: |
           flutter build appbundle --release --no-pub --build-number=${{ github.run_number }}
           unzip -tq build/app/outputs/bundle/release/app-release.aab
+          python3 tool/check_android_alignment.py build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.build_bundle
         with:
@@ -262,7 +277,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     # The iOS checks run alongside and can fail without holding back the Android
     # build, which is what gets published.
-    needs: [checks, android, android-device]
+    needs: [checks, store-guard, android, android-device]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -347,6 +362,8 @@ jobs:
             FLUTTER_TARGET="$GITHUB_WORKSPACE/integration_test/mobile_test.dart" \
             CODE_SIGNING_ALLOWED=NO -quiet
           echo "Simulator build: $((SECONDS - start))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate app and SDK privacy manifests
+        run: bash tool/check_stores.sh "$RUNNER_TEMP/ncloud-ios-simulator/Build/Products/Debug-iphonesimulator/Runner.app"
       - name: Wait for early simulator boot and seed Photos
         timeout-minutes: 6
         run: |
@@ -441,6 +458,7 @@ jobs:
             ~/Library/Caches/CocoaPods
           key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-26.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
       - run: flutter build ios --release --no-codesign --no-pub
+      - run: bash tool/check_stores.sh build/ios/iphoneos/Runner.app
       - uses: actions/upload-artifact@v4
         with:
           name: ncloud-ios-unsigned-not-installable

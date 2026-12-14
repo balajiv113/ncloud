@@ -15,7 +15,7 @@ Uri normalizeServer(String input) {
       uri.hasQuery ||
       uri.hasFragment) {
     throw const FormatException(
-      'Enter a full HTTPS server address, such as https://cloud.example.com.',
+      'Enter the full Nextcloud address starting with https://, including any server subfolder.',
     );
   }
   final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();

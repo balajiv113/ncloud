@@ -1,7 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../backup/platform/folder_access.dart';
+
+final privacyPolicyUrl = Uri.https(
+  'balajiv113.github.io',
+  '/ncloud/privacy-policy/',
+);
+final _supportUrl = Uri.https('balajiv113.github.io', '/ncloud/');
+
+Future<void> _openSite(BuildContext context, Uri url) async {
+  try {
+    if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+  } on PlatformException {
+    /* Offer the URL when no browser is installed. */
+  }
+  if (context.mounted) {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Open in your browser'),
+        content: SelectableText(url.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class PrivacyScreen extends StatelessWidget {
   const PrivacyScreen({super.key});
@@ -12,7 +42,16 @@ class PrivacyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Privacy policy')),
+    appBar: AppBar(
+      title: const Text('Privacy policy'),
+      actions: [
+        IconButton(
+          tooltip: 'Open privacy policy online',
+          onPressed: () => _openSite(context, privacyPolicyUrl),
+          icon: const Icon(Icons.open_in_new),
+        ),
+      ],
+    ),
     body: SafeArea(
       child: FutureBuilder<String>(
         future: rootBundle.loadString('docs/PRIVACY.txt'),
@@ -67,6 +106,10 @@ class AboutNcloud extends StatelessWidget {
           TextButton(
             onPressed: () => PrivacyScreen.open(context),
             child: const Text('Privacy policy'),
+          ),
+          TextButton(
+            onPressed: () => _openSite(context, _supportUrl),
+            child: const Text('Help and support'),
           ),
         ],
       );

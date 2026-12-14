@@ -2,6 +2,7 @@ package app.ncloud.ncloud
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,7 +38,11 @@ class MainActivity : FlutterActivity() {
                             result.error("background_permission", "A notification permission request is already open.", null)
                         } else {
                             notificationPermission = result
-                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationCode)
+                            if (Build.VERSION.SDK_INT >= 33 && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                                showPermissionRationale()
+                            } else {
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationCode)
+                            }
                         }
                     }
                     "settings" -> {
@@ -79,6 +84,22 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun showPermissionRationale() {
+        val decline = {
+            notificationPermission?.success(false)
+            notificationPermission = null
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Show backup progress?")
+            .setMessage("Notifications let you monitor and pause a backup while using another app. Without them, keep nCloud open for manual backups.")
+            .setPositiveButton("Continue") { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationCode)
+            }
+            .setNegativeButton("Not now") { _, _ -> decline() }
+            .setOnCancelListener { decline() }
+            .show()
+    }
+
     private fun uploadNotificationsAllowed(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
@@ -98,6 +119,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        notificationPermission?.success(false)
+        notificationPermission = null
         SyncUploadService.hostAttached = false
         if (!SyncUploadService.running) SyncUploadService.engine = null
         super.onDestroy()

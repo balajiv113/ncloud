@@ -44,7 +44,9 @@ class _PhonePhotosTileState extends State<PhonePhotosTile> {
   Widget build(BuildContext context) => SwitchListTile(
     secondary: const Icon(Icons.phone_android_outlined),
     title: const Text('Photos on this phone'),
-    subtitle: const Text('Show local photos that haven’t been backed up.'),
+    subtitle: const Text(
+      'Show local photos that haven’t been backed up. Photo location access keeps embedded GPS information in backups.',
+    ),
     value: _shown,
     onChanged: _change,
   );

@@ -55,6 +55,8 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             // CI uses a persistent preview key so updates install over each other.
             signingConfig = when {
                 uploadKeystore != null -> signingConfigs.getByName("upload")

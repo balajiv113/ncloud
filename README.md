@@ -7,7 +7,7 @@ ncloud talks directly to your own Nextcloud server. There is no ncloud backend,
 no account to create with us, and no telemetry.
 
 > **Status: preview.** Android previews use a development signer. See the
-> [privacy policy](docs/PRIVACY.txt), [support guide](docs/SUPPORT.md) and
+> [privacy policy](https://balajiv113.github.io/ncloud/privacy-policy/), [support guide](https://balajiv113.github.io/ncloud/) and
 > [store release instructions](docs/RELEASE.md).
 
 ## Features

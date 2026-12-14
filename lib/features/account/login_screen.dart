@@ -162,7 +162,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     autocorrect: false,
                     decoration: const InputDecoration(
                       labelText: 'Server address',
-                      hintText: 'https://cloud.example.com',
+                      hintText: 'HTTPS address of your Nextcloud server',
                       prefixIcon: Icon(Icons.lock_outline),
                     ),
                   ),

@@ -265,7 +265,8 @@ import workmanager_apple
         }
         return
       }
-      if ["acquire", "release", "albumBackgroundSupported", "scheduleAlbums", "cancelAlbums"].contains(call.method) {
+      let schedulingMethods = ["acquire", "release", "albumBackgroundSupported", "scheduleAlbums", "cancelAlbums"]
+      if schedulingMethods.contains(call.method) {
         do {
           switch call.method {
           case "albumBackgroundSupported":
@@ -298,6 +299,7 @@ import workmanager_apple
           picker = UIDocumentPickerViewController(documentTypes: ["public.folder"], in: .open)
         }
         picker.delegate = self
+        picker.view.accessibilityLabel = NSLocalizedString("Choose a backup folder", comment: "Backup directory picker")
         picker.allowsMultipleSelection = false
         controller.present(picker, animated: true)
         return

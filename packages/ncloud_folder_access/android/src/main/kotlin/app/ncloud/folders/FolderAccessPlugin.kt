@@ -1,6 +1,7 @@
 package app.ncloud.folders
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.Manifest
 import android.content.pm.PackageManager
@@ -20,6 +21,7 @@ import android.os.Looper
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -53,6 +55,7 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
     private var activity: Activity? = null
     private var binding: ActivityPluginBinding? = null
     private var picker: MethodChannel.Result? = null
+    private var photoPicker: MethodChannel.Result? = null
     private var mediaRequest: MethodChannel.Result? = null
     private var trashRequest: MethodChannel.Result? = null
     private var favoriteRequest: MethodChannel.Result? = null
@@ -81,6 +84,24 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
             when (folderRoute(call.method, activity != null)) {
+                "pickPhotos" -> {
+                    if (photoPicker != null) {
+                        result.error("busy", "A photo picker is already open.", null)
+                    } else if (Build.VERSION.SDK_INT < 33) {
+                        result.success(null) // Fall back to the system file picker.
+                    } else {
+                        photoPicker = result
+                        try {
+                            val intent = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+                            }
+                            activity!!.startActivityForResult(intent, 9147)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            photoPicker = null
+                            result.success(null)
+                        }
+                    }
+                }
                 "importFreeBytes" -> result.success(context.filesDir.usableSpace)
                 "appVersion" -> {
                     val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -115,7 +136,12 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
                         result.success(mapOf("status" to "granted"))
                     } else {
                         mediaRequest = result
-                        activity!!.requestPermissions(mediaPermissions(), 9143)
+                        val host = activity!!
+                        if (mediaPermissions().any { host.shouldShowRequestPermissionRationale(it) }) {
+                            showPermissionRationale(host)
+                        } else {
+                            host.requestPermissions(mediaPermissions(), 9143)
+                        }
                     }
                 }
                 "mediaFavorite" -> {
@@ -373,6 +399,20 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
                 }
                 else -> result.notImplemented()
             }
+    }
+
+    private fun showPermissionRationale(host: Activity) {
+        val decline = {
+            mediaRequest?.success(mapOf("status" to mediaStatus()))
+            mediaRequest = null
+        }
+        AlertDialog.Builder(host)
+            .setTitle("Show device photos and videos?")
+            .setMessage("nCloud uses library access for the timeline and photo backups. Access to photo locations preserves embedded GPS in originals. You can instead upload selected items from Drive without library access.")
+            .setPositiveButton("Continue") { _, _ -> host.requestPermissions(mediaPermissions(), 9143) }
+            .setNegativeButton("Not now") { _, _ -> decline() }
+            .setOnCancelListener { decline() }
+            .show()
     }
 
     private fun has(permission: String) =
@@ -660,6 +700,42 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == 9147) {
+            val pending = photoPicker ?: return false
+            photoPicker = null
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                pending.success(emptyList<String>())
+                return true
+            }
+            val clip = data.clipData
+            val uris = if (clip == null) listOfNotNull(data.data) else
+                (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.distinct()
+            // Only read the URIs granted by Android. No gallery permission
+            // or persistent access is needed for these one-off uploads.
+            copiers.execute {
+                val staged = mutableListOf<File>()
+                try {
+                    val files = uris.map { uri ->
+                        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null).use {
+                            check(it != null && it.moveToFirst())
+                            checkNotNull(it.getString(0))
+                        }
+                        validate(listOf(name))
+                        val copy = newStage()
+                        staged.add(copy)
+                        checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            copy.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        mapOf("name" to name, "path" to copy.path)
+                    }
+                    main.post { pending.success(files) }
+                } catch (_: Exception) {
+                    staged.forEach { it.delete() }
+                    main.post { pending.error("photo_picker", "Could not open the selected photos. Check free space and try again.", null) }
+                }
+            }
+            return true
+        }
         if (requestCode == 9144) return onTrashResult(resultCode)
         if (requestCode == 9146) {
             val pending = favoriteRequest ?: return false
@@ -696,6 +772,8 @@ class FolderAccessPlugin : FlutterPlugin, ActivityAware, PluginRegistry.Activity
         activity = null
         picker?.error("foreground_required", "Folder picker closed with the activity.", null)
         picker = null
+        photoPicker?.success(emptyList<String>())
+        photoPicker = null
         mediaRequest?.error("foreground_required", "The permission request closed with the activity.", null)
         mediaRequest = null
         trashRequest?.error("foreground_required", "The removal request closed with the activity.", null)

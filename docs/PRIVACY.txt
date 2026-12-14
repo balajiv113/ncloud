@@ -1,5 +1,5 @@
 nCloud privacy policy
-Effective December 13, 2026
+Effective December 14, 2026
 
 Where your data goes
 
@@ -11,7 +11,7 @@ nCloud connects directly to your server. Your server processes sign-in requests,
 
 Photos, videos and imports
 
-nCloud uses the photo and folder access you grant to display originals, identify backup status, and upload the items covered by your backup rules. You can change photo permissions in device settings. Scheduled backups may run when the app is not open. Uploads can include embedded information such as capture dates and GPS coordinates. Photo export archives are prepared on your device. Their JSON and ZIP files are not uploaded as part of the import. The app checks available space locally to prepare imports.
+nCloud uses the photo and folder access you grant to display originals, identify backup status, and upload the items covered by your backup rules. You can change photo permissions in device settings. On Android, Drive also supports one-time uploads using the system picker without granting full library access. Scheduled backups may run when the app is not open. Uploads can include embedded information such as capture dates and GPS coordinates. Android photo location access preserves GPS metadata; nCloud does not request your live GPS position. Photo export archives are prepared on your device. Their JSON and ZIP files are not uploaded as part of the import. The app checks available space locally to prepare imports.
 
 Originals stay on the device by default. You can choose to remove verified uploads, including automatically for an enabled photo backup. System trash and cloud photo synchronization may affect other devices. Deleting a server original is a separate action.
 
@@ -25,4 +25,4 @@ nCloud stores login information in platform secure storage. Local app data can i
 
 Support
 
-Support diagnostics are kept in memory for the current session. Nothing is sent automatically. You decide whether to copy and share a diagnostic summary. For questions about the app, use the developer contact on the store listing or the support channel that supplied your build. For questions about data stored on Nextcloud, contact your server operator.
+Support diagnostics are kept in memory for the current session. Nothing is sent automatically. You decide whether to copy and share a diagnostic summary. Contact the nCloud developer (balajiv113) at https://github.com/balajiv113/ncloud/issues or through the developer contact on the store listing. GitHub issues are public. Never include private photos, account details or passwords. When you open the online support or privacy pages, GitHub processes the web request under its privacy policy. For questions about data stored on Nextcloud, contact your server operator.

@@ -8,6 +8,8 @@ class FolderRouteTest {
     fun workerRoutesNeverLaunchPermissionUi() {
         assertEquals("headless_picker", folderRoute("pick", false))
         assertEquals("pick", folderRoute("pick", true))
+        assertEquals("headless_picker", folderRoute("pickPhotos", false))
+        assertEquals("pickPhotos", folderRoute("pickPhotos", true))
         assertEquals("conditions", folderRoute("conditions", false))
         assertEquals("workerNotification", folderRoute("workerNotification", false))
         for (method in listOf("list", "export", "stage", "import", "discard", "clearStaging")) {

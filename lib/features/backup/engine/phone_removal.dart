@@ -217,7 +217,7 @@ Future<RemovalPlan> verify({
   RemovalListings? listings,
 }) async {
   void check() {
-    if (cancelled?.call() == true) {
+    if (cancelled != null && cancelled()) {
       throw const FormatException('Check cancelled. No files removed.');
     }
   }

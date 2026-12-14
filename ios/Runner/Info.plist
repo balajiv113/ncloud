@@ -24,6 +24,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>nCloud uses Photos to browse, share and back up your originals. Full Access is required to back up a whole album. Favorites and deletions change your library only when you choose them.</string>
 	<key>UIBackgroundModes</key>
