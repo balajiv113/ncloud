@@ -31,7 +31,7 @@ class SyncJournal {
       options: OpenDatabaseOptions(
         // Each engine must close only its own connection when a worker ends.
         singleInstance: false,
-        version: 4,
+        version: 5,
         onConfigure: (db) async {
           await db.rawQuery('PRAGMA busy_timeout=5000');
           await db.rawQuery('PRAGMA journal_mode=WAL');
@@ -40,6 +40,7 @@ class SyncJournal {
           if (oldVersion < 2) await _createScheduleTables(db);
           if (oldVersion < 3) await _addLedger(db);
           if (oldVersion < 4) await _addCleanup(db);
+          if (oldVersion < 5) await _addVerification(db);
         },
         onCreate: (db, _) async {
           await db.execute(
@@ -54,10 +55,14 @@ class SyncJournal {
           );
           await _addLedger(db);
           await _addCleanup(db);
+          await _addVerification(db);
         },
       ),
     );
   }
+
+  static Future<void> _addVerification(Database db) =>
+      db.execute('ALTER TABLE receipts ADD COLUMN verified_revision TEXT');
 
   static Future<void> _addCleanup(Database db) =>
       db.execute('ALTER TABLE receipts ADD COLUMN cleanup_id TEXT');
@@ -285,10 +290,34 @@ class SyncJournal {
             r.size,
           ),
           'cleanup_id': r.cleanupId,
+          'verified_revision': r.verifiedRevision,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await batch.commit(noResult: true);
     });
+  }
+
+  /// A verification finishing late must never bless a replacement receipt.
+  Future<void> rememberVerification(
+    String pair,
+    Receipt r,
+    String revision,
+  ) async {
+    await (await db).update(
+      'receipts',
+      {'verified_revision': revision},
+      where:
+          "pair=? AND side='local' AND path=? AND version=? AND target=? "
+          'AND target_version=? AND fingerprint=?',
+      whereArgs: [
+        pair,
+        jsonEncode(r.path),
+        r.version,
+        jsonEncode(r.target),
+        r.targetVersion,
+        r.fingerprint,
+      ],
+    );
   }
 
   Future<List<Receipt>> importReceipts(String pair) async => [
@@ -575,6 +604,7 @@ class Receipt {
     this.fingerprint,
     this.size,
     this.cleanupId,
+    this.verifiedRevision,
   });
 
   final List<String> path;
@@ -588,6 +618,9 @@ class Receipt {
   /// that identify originals by path and revision instead of an asset ID.
   final String? cleanupId;
 
+  /// Set only by an actual upload or a content check, never a metadata match.
+  final String? verifiedRevision;
+
   factory Receipt.fromRow(Map<String, Object?> row) => Receipt(
     path: (jsonDecode(row['path'] as String) as List).cast<String>(),
     version: row['version'] as String,
@@ -596,6 +629,7 @@ class Receipt {
     fingerprint: row['fingerprint'] as String?,
     size: row['size'] as int?,
     cleanupId: row['cleanup_id'] as String?,
+    verifiedRevision: row['verified_revision'] as String?,
   );
 }
 

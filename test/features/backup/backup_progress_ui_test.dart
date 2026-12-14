@@ -526,6 +526,33 @@ void main() {
       },
     );
 
+    testWidgets('download verification refreshes the plan without trashing', (
+      tester,
+    ) async {
+      sync.removalPlan = RemovalPlan(
+        target: shots,
+        removable: const [],
+        kept: const [
+          KeptFile(['Screenshots', 'a.png'], KeepReason.needsDownload),
+        ],
+      );
+      await openRemoval(tester);
+      await tester.tap(find.text('Screenshots'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('no longer on your server'), findsNothing);
+      expect(sync.cleanup!.verifyByDownload, isFalse);
+      sync.removalPlan = RemovalPlan(
+        target: shots,
+        removable: [file('a.png')],
+        kept: const [],
+      );
+      await tester.tap(find.text('Verify by download'));
+      await tester.pumpAndSettle();
+      expect(sync.cleanup!.verifyByDownload, isTrue);
+      expect(find.text('Move 1 to the trash'), findsOneWidget);
+      expect(sync.removed, isNull);
+    });
+
     testWidgets('removal shows what is safe and what stays, and asks twice', (
       tester,
     ) async {

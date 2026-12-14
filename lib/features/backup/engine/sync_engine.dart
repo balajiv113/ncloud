@@ -1393,6 +1393,7 @@ class _Uploader {
         version: item.entry.version,
         target: target,
         targetVersion: version,
+        verifiedRevision: uploaded ? version.split('|').first : null,
         cleanupId:
             uploaded &&
                 pair.removeAfterUpload &&

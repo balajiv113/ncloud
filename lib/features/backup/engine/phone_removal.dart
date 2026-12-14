@@ -4,6 +4,7 @@ import '../../../core/cloud/cloud_backend.dart';
 import '../../../models.dart';
 import '../platform/folder_access.dart';
 import '../state/sync_journal.dart';
+import 'fingerprint.dart';
 import 'sync_engine.dart' show runConcurrently;
 
 /// A phone album or folder that can be cleared, with what is in it.
@@ -27,6 +28,12 @@ enum KeepReason {
 
   /// The server no longer has it, or has something else under that name.
   notOnServer,
+
+  /// A server copy was listed, but its contents could not be verified.
+  unverified,
+
+  /// The receipt has a fingerprint and the server can serve a pinned revision.
+  needsDownload,
 
   /// It belongs to a photo whose other parts could not be verified.
   partOfUnverified,
@@ -178,6 +185,7 @@ Future<List<RemovalTarget>> removalTargets(
 /// ever offered. A photo made of several files is only removable when every one
 /// of them is.
 Future<RemovalPlan> planRemoval({
+  bool verifyByDownload = false,
   required CloudBackend client,
   required FolderAccess access,
   required SyncJournal journal,
@@ -193,6 +201,7 @@ Future<RemovalPlan> planRemoval({
       if (!entry.directory) (path: [...target.path, entry.name], entry: entry),
   ];
   return verify(
+    verifyByDownload: verifyByDownload,
     client: client,
     journal: journal,
     session: session,
@@ -206,6 +215,7 @@ Future<RemovalPlan> planRemoval({
 
 /// The checks of [planRemoval], applied to files already listed.
 Future<RemovalPlan> verify({
+  bool verifyByDownload = false,
   required CloudBackend client,
   required SyncJournal journal,
   required Account session,
@@ -316,18 +326,27 @@ Future<RemovalPlan> verify({
       // The revision is the quick proof. A file that was moved, or touched by
       // the server, has a new one, so its checksum is compared instead: the same
       // checksum is the same file.
-      if (pair.trustNameSize ||
-          _bare(parts.first).isEmpty ||
-          _bare(onServer.etag) != _bare(parts.first)) {
-        final why = await _checksumProblem(
+      // Legacy metadata matching could store a local fingerprint without
+      // comparing the remote bytes. Only trust a proven revision in that mode.
+      final expected =
+          receipt.verifiedRevision ?? (pair.trustNameSize ? null : parts.first);
+      if (_bare(expected).isEmpty ||
+          expected!.startsWith('W/') ||
+          _bare(onServer.etag) != _bare(expected) ||
+          (onServer.sha1 != null && onServer.sha1 != receipt.fingerprint)) {
+        final problem = await _checksumProblem(
           client,
           session,
           pair,
           receipt,
           onServer,
+          verifyByDownload: verifyByDownload,
+          journal: journal,
+          check: check,
         );
-        if (why != null) {
-          reasons[key] = KeepReason.notOnServer;
+        if (problem != null) {
+          final (reason, why) = problem;
+          reasons[key] = reason;
           details[key] = pair.trustNameSize
               ? 'Content could not be confirmed: $why'
               : 'the server revision differs and $why';
@@ -337,7 +356,7 @@ Future<RemovalPlan> verify({
       receiptOf[key] = receipt;
     } finally {
       done++;
-      if (done == files.length || done % 100 == 0) {
+      if (done == files.length || done % (verifyByDownload ? 5 : 100) == 0) {
         onProgress?.call(done, files.length);
         if (files.length > 400) await Future<void>.delayed(Duration.zero);
       }
@@ -369,21 +388,77 @@ Future<RemovalPlan> verify({
 
 /// Null when the server's copy has the checksum recorded at upload; otherwise
 /// why that could not be shown.
-Future<String?> _checksumProblem(
+Future<(KeepReason, String)?> _checksumProblem(
   CloudBackend client,
   Account session,
   FolderPair pair,
   Receipt receipt,
-  RemoteStat listed,
-) async {
+  RemoteStat listed, {
+  required bool verifyByDownload,
+  required SyncJournal journal,
+  required void Function() check,
+}) async {
   final recorded = receipt.fingerprint;
-  if (recorded == null) return 'no checksum was recorded when it was uploaded';
-  final stat = listed.sha1 != null
-      ? listed
-      : await client.stat(session, [...pair.cloudRoot, ...receipt.target]);
-  if (stat == null || stat.isDirectory) return 'the server could not be read';
-  if (stat.sha1 == null) return 'the server holds no checksum to compare';
-  return stat.sha1 == recorded ? null : 'its checksum is different';
+  if (recorded == null) {
+    return (KeepReason.unverified, 'no checksum was recorded at upload');
+  }
+  final path = [...pair.cloudRoot, ...receipt.target];
+  final stat = listed.sha1 != null ? listed : await client.stat(session, path);
+  if (stat == null || stat.isDirectory) {
+    return (KeepReason.notOnServer, 'the file is no longer at that path');
+  }
+  if (stat.size != listed.size) {
+    return (
+      KeepReason.notOnServer,
+      'the file size changed during verification',
+    );
+  }
+  if (stat.sha1 == null) {
+    final revision = stat.etag;
+    if (revision == null ||
+        _bare(revision).isEmpty ||
+        revision.startsWith('W/')) {
+      return (
+        KeepReason.unverified,
+        'no checksum or strong revision available',
+      );
+    }
+    if (_bare(receipt.verifiedRevision) == _bare(revision)) return null;
+    if (!verifyByDownload) {
+      return (
+        KeepReason.needsDownload,
+        'the server provided no SHA-1 checksum',
+      );
+    }
+    check();
+    final download = await client.download(
+      session,
+      CloudFile(
+        path: path,
+        name: path.last,
+        isDirectory: false,
+        size: stat.size,
+      ),
+      expectedRevision: revision,
+    );
+    var length = 0;
+    final actual = await fingerprintOfStream(
+      download.stream.timeout(const Duration(seconds: 45)).map((chunk) {
+        check();
+        length += chunk.length;
+        return chunk;
+      }),
+    );
+    if (length != stat.size || actual != recorded) {
+      return (KeepReason.notOnServer, 'the downloaded content did not match');
+    }
+    check();
+    await journal.rememberVerification(pair.id, receipt, revision);
+    return null;
+  }
+  return stat.sha1 == recorded
+      ? null
+      : (KeepReason.notOnServer, 'its checksum is different');
 }
 
 /// Files per system confirmation. Small enough to read about, large enough

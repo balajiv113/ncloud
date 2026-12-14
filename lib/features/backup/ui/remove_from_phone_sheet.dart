@@ -64,14 +64,21 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
     }
   }
 
-  Future<void> _choose(RemovalTarget target) async {
+  Future<void> _choose(
+    RemovalTarget target, {
+    bool verifyByDownload = false,
+  }) async {
     setState(() {
       _target = target;
       _plan = null;
       _planError = null;
     });
     try {
-      final job = _job = widget.sync.checkCleanup(widget.pair, target);
+      final job = _job = widget.sync.checkCleanup(
+        widget.pair,
+        target,
+        verifyByDownload: verifyByDownload,
+      );
       final plan = await job.result;
       if (mounted && _target == target) setState(() => _plan = plan);
     } catch (e) {
@@ -352,6 +359,7 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
       keepFavorites: supportsFavorites && _keepFavorites,
       largeVideos: supportsLargeVideos && _largeVideos,
     );
+    final needsDownload = plan.keptFor(KeepReason.needsDownload);
     final lines = <String>[
       if (verified.removable.length > plan.removable.length)
         '${formatCount(verified.removable.length - plan.removable.length)} excluded by your filters',
@@ -361,6 +369,11 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
       if (plan.keptFor(KeepReason.notOnServer) > 0)
         '${formatCount(plan.keptFor(KeepReason.notOnServer))} no longer on '
             'your server, or changed there',
+      if (plan.keptFor(KeepReason.unverified) > 0)
+        '${formatCount(plan.keptFor(KeepReason.unverified))} found on your '
+            'server but not verified because a checksum was unavailable',
+      if (needsDownload > 0)
+        '${formatCount(needsDownload)} found on your server without a checksum',
       if (plan.keptFor(KeepReason.partOfUnverified) > 0)
         '${formatCount(plan.keptFor(KeepReason.partOfUnverified))} part of a '
             'photo that could not be fully verified',
@@ -434,6 +447,16 @@ class _RemoveFromPhoneSheetState extends State<RemoveFromPhoneSheet> {
           const SizedBox(height: 12),
           Text('These stay on your phone:', style: theme.textTheme.bodySmall),
           for (final line in lines) Text('• $line'),
+          if (needsDownload > 0) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Compare the server copies with the checksums saved during backup. This reads the full files over the network and may use a lot of data. Nothing is deleted.',
+            ),
+            OutlinedButton(
+              onPressed: () => _choose(plan.target, verifyByDownload: true),
+              child: const Text('Verify by download'),
+            ),
+          ],
           const SizedBox(height: 8),
           for (final kept in plan.kept.take(5))
             if (kept.detail != null)

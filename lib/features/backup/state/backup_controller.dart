@@ -41,7 +41,8 @@ class BackupScheduleFailure extends CloudException {
 
 /// A read-only check belongs to the signed-in controller, not the bottom sheet.
 class CleanupCheck {
-  CleanupCheck(this.pair, this.target);
+  CleanupCheck(this.pair, this.target, {this.verifyByDownload = false});
+  final bool verifyByDownload;
   final FolderPair pair;
   final RemovalTarget target;
   late final Future<RemovalPlan> result;
@@ -240,11 +241,16 @@ class BackupController extends ChangeNotifier {
   Completer<void>? _checking;
   bool get checkingCleanup => _checking != null;
 
-  CleanupCheck checkCleanup(FolderPair pair, RemovalTarget target) {
+  CleanupCheck checkCleanup(
+    FolderPair pair,
+    RemovalTarget target, {
+    bool verifyByDownload = false,
+  }) {
     final existing = cleanup;
     if (existing != null &&
         existing.pair == pair &&
-        existing.target == target) {
+        existing.target == target &&
+        (!verifyByDownload || checkingCleanup)) {
       return existing;
     }
     if (busy) {
@@ -252,7 +258,11 @@ class BackupController extends ChangeNotifier {
         'Wait for the current backup or cleanup check to finish.',
       );
     }
-    final job = cleanup = CleanupCheck(pair, target);
+    final job = cleanup = CleanupCheck(
+      pair,
+      target,
+      verifyByDownload: verifyByDownload,
+    );
     job.result = _checkInBackground(job).then(
       (plan) {
         job.checked = job.total;
@@ -1285,6 +1295,11 @@ class BackupController extends ChangeNotifier {
   Future<RemovalPlan> planRemovalOf(FolderPair pair, RemovalTarget target) {
     final job = cleanup;
     return planRemoval(
+      verifyByDownload:
+          job != null &&
+          job.pair == pair &&
+          job.target == target &&
+          job.verifyByDownload,
       client: client,
       access: _readAccess?.call() ?? access,
       journal: journal,

@@ -17,7 +17,9 @@ void main() {
   late RemovableDevice device;
   late SyncJournal journal;
 
+  var trustNameSize = false;
   FolderPair pair() => FolderPair(
+    trustNameSize: trustNameSize,
     id: 'p',
     account: 'a|b',
     name: 'Camera',
@@ -35,12 +37,16 @@ void main() {
     onChanged: () {},
   ).run(account, pair());
 
-  Future<RemovalPlan> plan([List<String> path = const ['Trips']]) async {
+  Future<RemovalPlan> plan([
+    List<String> path = const ['Trips'],
+    bool download = false,
+  ]) async {
     final targets = await removalTargets(device, pair());
     final target = targets.firstWhere(
       (t) => t.path.join('/') == path.join('/'),
     );
     return planRemoval(
+      verifyByDownload: download,
       client: server,
       access: device,
       journal: journal,
@@ -69,6 +75,7 @@ void main() {
   List<int> bytes(int i) => [i, i + 1, i + 2, 9, 9, 9];
 
   setUp(() async {
+    trustNameSize = false;
     root = await Directory.systemTemp.createTemp('removal');
     server = FakeServer();
     device = RemovableDevice(await Directory('${root.path}/s').create());
@@ -433,6 +440,43 @@ void main() {
       expect(result.kept.single.reason, KeepReason.notOnServer);
     });
 
+    test(
+      'manual download proves only matching originals after backup',
+      () async {
+        trustNameSize = true;
+        server.dropFingerprints = true;
+        device.add('Trips/a.jpg', bytes(1));
+        device.add('Trips/b.jpg', bytes(2));
+        await run();
+        expect((await plan()).removable, hasLength(2));
+        server.put('Backup/Camera/Trips/a.jpg', bytes(1));
+        server.put('Backup/Camera/Trips/b.jpg', bytes(3));
+        final initial = await plan();
+        expect(initial.keptFor(KeepReason.needsDownload), 2);
+        expect(initial.removable, isEmpty);
+        expect(server.downloads, 0);
+        final checked = await plan(['Trips'], true);
+        expect(checked.removable.single.path.last, 'a.jpg');
+        expect(checked.kept.single.reason, KeepReason.notOnServer);
+        expect((await plan()).removable.single.path.last, 'a.jpg');
+        expect((await remove(checked)).removed, 1);
+        expect(server.downloads, 2);
+      },
+    );
+
+    test('changing a streamed copy before trash prevents removal', () async {
+      trustNameSize = true;
+      server.dropFingerprints = true;
+      device.add('Trips/a.jpg', bytes(1));
+      await run();
+      server.put('Backup/Camera/Trips/a.jpg', bytes(1));
+      final checked = await plan(['Trips'], true);
+      expect(checked.removable, hasLength(1));
+      server.put('Backup/Camera/Trips/a.jpg', bytes(2));
+      expect((await remove(checked)).removed, 0);
+      expect(device.prompts, isEmpty);
+    });
+
     test('a new revision with no checksum to compare stays', () async {
       server.dropFingerprints = true;
       device.add('Trips/a.jpg', bytes(1));
@@ -484,16 +528,18 @@ void main() {
 
       await retag('sum.jpg', 'different');
       await retag('nosum.jpg', null);
-      final byName = {
-        for (final k in (await plan()).kept) k.path.last: k.detail,
-      };
+      final result = await plan();
+      expect(result.keptFor(KeepReason.notOnServer), 3);
+      expect(result.keptFor(KeepReason.needsDownload), 1);
+      expect(result.removable.map((f) => f.path.last), ['new.jpg']);
+      final byName = {for (final k in result.kept) k.path.last: k.detail};
       expect(
         byName['gone.jpg'],
         contains('not found at /Backup/Camera/Trips/gone.jpg'),
       );
       expect(byName['size.jpg'], contains('the size differs'));
       expect(byName['sum.jpg'], contains('its checksum is different'));
-      expect(byName['nosum.jpg'], contains('holds no checksum'));
+      expect(byName['nosum.jpg'], contains('no SHA-1 checksum'));
       expect(byName['late.jpg'], contains('no record'));
     });
 
