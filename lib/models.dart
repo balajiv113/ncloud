@@ -33,6 +33,9 @@ abstract class Account {
   /// isolate an account's collections.
   String get storageKey;
   String get displayName;
+
+  /// Optional sign-in hint for reconnect. The owner is still verified by ID.
+  String? get loginHint => null;
   String get serverLabel;
   List<String>? get photoRoot;
   Account withPhotoRoot(List<String> path);

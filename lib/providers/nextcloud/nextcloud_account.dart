@@ -14,6 +14,8 @@ class NextcloudAccount extends Account {
 
   final Uri server;
   final String loginName;
+  @override
+  String get loginHint => loginName;
   final String appPassword;
   final String userId;
   @override

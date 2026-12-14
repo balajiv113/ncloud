@@ -567,10 +567,11 @@ class AppController extends ChangeNotifier implements StatusSink {
 
   /// Removes everything the signed-in account left on the device: the saved
   /// login, backup records and staged transfer files, downloads, and the
-  /// browsing cache. Every part runs even if an earlier one fails; the first
-  /// failure is rethrown afterwards.
-  Future<void> _wipeLocalData() async {
+  /// browsing cache. A failed secure-store clear must be retried; other
+  /// cleanup failures are reported on the signed-out screen.
+  Future<Object?> _wipeLocalData() async {
     Object? failure;
+    Object? loginFailure;
     Future<void> step(Future<void> Function() part) async {
       try {
         await part();
@@ -585,9 +586,15 @@ class AppController extends ChangeNotifier implements StatusSink {
       await step(backup.wipe);
     }
     if (client case final MediaLibraryProvider provider) {
-      if (account case final session?) await provider.signOut(session);
+      if (account case final session?) {
+        await step(() => provider.signOut(session));
+      }
     }
-    await step(store.clear);
+    try {
+      await store.clear();
+    } catch (e) {
+      loginFailure = e;
+    }
     await step(() async {
       final downloads = Directory(
         '${(await getTemporaryDirectory()).path}/ncloud-downloads',
@@ -596,7 +603,8 @@ class AppController extends ChangeNotifier implements StatusSink {
     });
     await step(_browser.releaseStore);
     await step(() async => await cache?.clearAll());
-    if (failure != null) throw failure!;
+    if (loginFailure != null) throw loginFailure;
+    return failure;
   }
 
   Future<void> signOut() async {
@@ -605,12 +613,13 @@ class AppController extends ChangeNotifier implements StatusSink {
     error = null;
     notifyListeners();
     try {
-      await _wipeLocalData();
+      final cleanupError = await _wipeLocalData();
       _session.invalidate();
       _clearPreviews();
       _covers.clear();
       warmUp.cancel();
       account = null;
+      _phoneRead = null;
       preferences.reset();
       offerBackup = false;
       Diagnostics.session.clear();
@@ -621,9 +630,14 @@ class AppController extends ChangeNotifier implements StatusSink {
       _serverSearchRun++;
       _offlineFiles.clear();
       serverSearchResults = const [];
+      serverSearchText = null;
       serverSearchError = null;
       serverSearching = false;
       notice = null;
+      if (cleanupError != null) {
+        error =
+            'Signed out, but some local data could not be cleared. ${errorMessage(cleanupError)}';
+      }
     } catch (e) {
       error =
           'Could not completely clear local session data. ${errorMessage(e)}';

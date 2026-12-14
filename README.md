@@ -3,6 +3,12 @@
 A Flutter app for Android and iOS for your Nextcloud files and photos or a
 self-hosted LibrePhotos library. One login is active at a time.
 
+![Nextcloud login, LibrePhotos login and the signed-in account card with sample data](docs/provider-login.png)
+
+Pick a service before entering credentials. On compact screens or with more
+than two providers, **Change provider** opens a scrollable list. Reconnect
+keeps the current server and requires the same owner. Sign out to switch.
+
 ncloud talks directly to your chosen server. There is no ncloud backend,
 no account to create with us, and no telemetry.
 
@@ -33,7 +39,7 @@ no account to create with us, and no telemetry.
 
 ## LibrePhotos (feature branch)
 
-Select **Use LibrePhotos** on the sign-in screen, enter your server's HTTPS
+Select **LibrePhotos** at the top of the sign-in screen, enter your server's HTTPS
 base address (without `/api`), username and password. The app stores the
 returned session in platform secure storage, not your LibrePhotos password.
 Use **Settings → Reconnect** for the same account. To change services or users,

@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
+import '../../app/provider_factory.dart';
+import '../account/provider_icon.dart';
 import '../../app/browse_target.dart';
 import '../../core/cloud/cloud_backend.dart';
 import '../../models.dart';
@@ -18,6 +20,44 @@ import '../../core/ui/messages.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.controller});
   final AppController controller;
+  Future<void> _signOut(BuildContext context) async {
+    final owner = controller.account;
+    if (owner == null || controller.signingIn || controller.busy) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text('Sign out of ${controller.serviceName}?'),
+        content: Text(
+          'This clears the login for ${owner.displayName}, backup rules, prepared imports and offline downloads from this device. Your phone originals and server files stay in place.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialog).colorScheme.error,
+              foregroundColor: Theme.of(dialog).colorScheme.onError,
+            ),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true ||
+        !context.mounted ||
+        !identical(owner, controller.account)) {
+      return;
+    }
+    await controller.signOut();
+    if (context.mounted && !controller.connected) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -26,39 +66,15 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${controller.serviceName} account'),
-                  const SizedBox(height: 16),
-                  Text(
-                    controller.account?.displayName ?? 'Disconnected',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(controller.account?.serverLabel ?? ''),
-                  if (controller.account case final account?)
-                    if (controller.client case final CloudStorageInfo client)
-                      _ServerStatus(
-                        key: ObjectKey(account),
-                        account: account,
-                        client: client,
-                      ),
-                  TextButton.icon(
-                    onPressed: controller.busy || controller.signingIn
-                        ? null
-                        : () => reconnect(context, controller),
-                    icon: const Icon(Icons.sync),
-                    label: const Text('Reconnect'),
-                  ),
-                ],
-              ),
+          if (controller.account case final account?)
+            _AccountCard(
+              account: account,
+              controller: controller,
+              onSignOut: () => _signOut(context),
             ),
-          ),
-          const SizedBox(height: 12),
+          if (controller.error case final error?)
+            MessageCard(message: error, isError: true),
+          const _GroupLabel('Library & storage'),
           if (Platform.isAndroid || Platform.isIOS)
             ListTile(
               leading: const Icon(Icons.cloud_upload_outlined),
@@ -108,7 +124,7 @@ class SettingsScreen extends StatelessWidget {
                   },
           ),
           _CacheTile(controller: controller),
-          const Divider(height: 28),
+          const _GroupLabel('Preferences & support'),
           ListenableBuilder(
             listenable: controller.preferences,
             builder: (context, _) => Column(
@@ -138,7 +154,6 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 28),
           ListTile(
             leading: const Icon(Icons.bug_report_outlined),
             title: const Text('Support diagnostics'),
@@ -182,48 +197,131 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const AboutNcloud(),
-          if (controller.error case final error?)
-            MessageCard(message: error, isError: true),
           const SizedBox(height: 24),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.logout),
-            label: const Text('Sign out'),
-            onPressed: controller.busy
-                ? null
-                : () async {
-                    final yes = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: Text('Sign out of ${controller.serviceName}?'),
-                        content: Text(
-                          'This removes saved logins, backup settings and downloaded files from this device. Your phone photos and files on ${controller.serviceName} stay in place.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('Sign out'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (yes == true) {
-                      await controller.signOut();
-                      if (context.mounted && !controller.connected) {
-                        Navigator.of(
-                          context,
-                        ).popUntil((route) => route.isFirst);
-                      }
-                    }
-                  },
-          ),
         ],
       ),
     ),
   );
+}
+
+class _GroupLabel extends StatelessWidget {
+  const _GroupLabel(this.title);
+  final String title;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 24, 8, 6),
+    child: Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ),
+  );
+}
+
+class _AccountCard extends StatelessWidget {
+  const _AccountCard({
+    required this.account,
+    required this.controller,
+    required this.onSignOut,
+  });
+  final Account account;
+  final AppController controller;
+  final VoidCallback onSignOut;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final disabled = controller.busy || controller.signingIn;
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 20, 18, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                ProviderIcon(serviceFor(controller.client), size: 48),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        account.displayName,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${controller.serviceName} account',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Icon(Icons.dns_outlined, size: 18, color: colors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    account.serverLabel,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+            if (controller.client case final CloudStorageInfo client)
+              _ServerStatus(
+                key: ObjectKey(account),
+                account: account,
+                client: client,
+              ),
+            const SizedBox(height: 14),
+            const Divider(height: 1),
+            const SizedBox(height: 4),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: disabled
+                      ? null
+                      : () => reconnect(context, controller),
+                  icon: const Icon(Icons.sync_rounded, size: 19),
+                  label: const Text('Reconnect'),
+                ),
+                TextButton.icon(
+                  onPressed: disabled ? null : onSignOut,
+                  style: TextButton.styleFrom(foregroundColor: colors.error),
+                  icon: const Icon(Icons.logout_rounded, size: 18),
+                  label: const Text('Sign out'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ServerStatus extends StatefulWidget {

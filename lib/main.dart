@@ -38,12 +38,15 @@ class _ProviderAppState extends State<ProviderApp> {
   Widget build(BuildContext context) => NcloudApp(
     key: ValueKey(service),
     controller: controller,
-    onSwitch: () {
-      if (controller.connected || controller.signingIn) return;
+    onSwitch: (next) {
+      if (next == service ||
+          controller.connected ||
+          controller.signingIn ||
+          controller.starting) {
+        return;
+      }
       setState(() {
-        service = service == CloudService.nextcloud
-            ? CloudService.librePhotos
-            : CloudService.nextcloud;
+        service = next;
         controller = _create();
       });
     },
@@ -52,7 +55,7 @@ class _ProviderAppState extends State<ProviderApp> {
 
 class NcloudApp extends StatefulWidget {
   const NcloudApp({super.key, required this.controller, this.onSwitch});
-  final VoidCallback? onSwitch;
+  final ValueChanged<CloudService>? onSwitch;
   final AppController controller;
 
   @override

@@ -4,8 +4,24 @@ import '../features/account/session_store.dart';
 import '../providers/librephotos/librephotos_backend.dart';
 import '../providers/nextcloud/nextcloud_client.dart';
 
-/// Both the app and background workers use the same provider.
-enum CloudService { nextcloud, librePhotos }
+enum LoginMethod { browserWithAppPassword, password }
+
+/// Stable storage keys, labels and sign-in methods for both the foreground
+/// selector and background workers. Labels never identify saved accounts.
+enum CloudService {
+  nextcloud('nextcloud', 'Nextcloud', LoginMethod.browserWithAppPassword),
+  librePhotos('librephotos', 'LibrePhotos', LoginMethod.password);
+
+  const CloudService(this.id, this.label, this.login);
+  final String id;
+  final String label;
+  final LoginMethod login;
+}
+
+CloudService serviceFor(CloudBackend backend) => switch (backend) {
+  LibrePhotosBackend() => CloudService.librePhotos,
+  _ => CloudService.nextcloud,
+};
 
 CloudBackend createCloudBackend({
   CloudService service = CloudService.nextcloud,
@@ -20,8 +36,11 @@ CloudBackend createCloudBackend({
 Future<CloudService> savedProvider(SessionStore store) async {
   try {
     final raw = await store.read();
-    if (raw != null && jsonDecode(raw)['provider'] == 'librephotos') {
-      return CloudService.librePhotos;
+    if (raw != null) {
+      final id = jsonDecode(raw)['provider'];
+      for (final service in CloudService.values) {
+        if (service.id == id) return service;
+      }
     }
   } on Object {
     /* AccountSession reports the actual storage error. */

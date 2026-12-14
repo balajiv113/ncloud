@@ -16,6 +16,7 @@ class LibrePhotosAccount extends Account {
     required this.server,
     required this.userId,
     required this.displayName,
+    this.loginHint,
     required String access,
     required String refresh,
     this.favoriteRating = 4,
@@ -27,6 +28,8 @@ class LibrePhotosAccount extends Account {
   String _access, _refresh;
   @override
   final String displayName;
+  @override
+  final String? loginHint;
   @override
   String get serverLabel => server.toString();
   @override
@@ -41,6 +44,7 @@ class LibrePhotosAccount extends Account {
     'server': serverLabel,
     'userId': userId,
     'displayName': displayName,
+    if (loginHint != null) 'username': loginHint,
     'access': _access,
     'refresh': _refresh,
     'favoriteRating': favoriteRating,
@@ -60,6 +64,7 @@ class LibrePhotosAccount extends Account {
       server: normalizeServer(data['server'] as String),
       userId: id,
       displayName: data['displayName'] as String,
+      loginHint: data['username'] as String?,
       access: data['access'] as String,
       refresh: data['refresh'] as String,
       favoriteRating: data['favoriteRating'] as int? ?? 4,
@@ -147,6 +152,7 @@ class LibrePhotosClient {
       displayName: name.isEmpty
           ? profile['username'] as String? ?? username
           : name,
+      loginHint: profile['username'] as String? ?? username,
       access: user._access,
       refresh: user._refresh,
       favoriteRating: profile['favorite_min_rating'] as int? ?? 4,

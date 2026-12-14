@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -30,6 +31,122 @@ LibrePhotosAccount user({int expiry = 4102444800}) => LibrePhotosAccount(
 );
 
 void main() {
+  testWidgets('compact provider list switches logins on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderApp(store: MemoryStore(), initial: CloudService.nextcloud),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change provider'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose a provider'), findsOneWidget);
+    await tester.tap(find.text('LibrePhotos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to LibrePhotos'), findsOneWidget);
+    expect(find.text('Change provider'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'LibrePhotos reconnect is owner-bound; cancel keeps the session and confirmed sign-out clears it',
+    (tester) async {
+      final temp = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('lp-signout'),
+      ))!;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(pathChannel, (_) async => temp.path);
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(pathChannel, null);
+        temp.deleteSync(recursive: true);
+      });
+      final initial = user().encode();
+      final store = MemoryStore()..value = initial;
+      var revoked = false;
+      final backend = LibrePhotosBackend(
+        store: store,
+        transport: MockClient((r) async {
+          final path = r.url.path;
+          if (path.endsWith('/obtain/')) {
+            final name = jsonDecode(r.body)['username'];
+            final id = name == 'alice' ? 7 : 8;
+            return reply({'access': token(id), 'refresh': 'reconnected-$id'});
+          }
+          if (path.endsWith('/blacklist/')) {
+            revoked = jsonDecode(r.body)['refresh'] == 'reconnected-7';
+            return reply({});
+          }
+          if (path.contains('/user/7/')) {
+            return reply({'id': 7, 'username': 'alice', 'first_name': 'Alice'});
+          }
+          if (path.contains('/user/8/')) {
+            return reply({'id': 8, 'username': 'bob', 'first_name': 'Bob'});
+          }
+          return reply({'results': []});
+        }),
+      );
+      final c = AppController(store: store, client: backend);
+      await tester.pumpWidget(
+        NcloudApp(
+          controller: c,
+          onSwitch: (_) => fail('unexpected provider switch'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Settings'));
+      await tap(find.text('Reconnect'));
+      expect(find.text('Nextcloud'), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).readOnly,
+        isTrue,
+      );
+      for (final name in ['bob', 'alice']) {
+        await tester.enterText(find.byType(TextField).at(1), name);
+        await tester.enterText(find.byType(TextField).last, 'fixture-pass');
+        await tap(find.text('Sign in'));
+        if (name == 'bob') {
+          expect(
+            find.textContaining('same LibrePhotos account'),
+            findsOneWidget,
+          );
+          expect(store.value, initial);
+        }
+      }
+      expect(find.text('Alice'), findsOneWidget);
+      expect(jsonDecode(store.value!)['refresh'], 'reconnected-7');
+      await tap(find.text('Sign out'));
+      await tap(find.text('Cancel'));
+      expect(c.connected, isTrue);
+      expect(revoked, isFalse);
+      await tap(find.text('Sign out'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+      await tester.pump();
+      await tester.runAsync(() async {
+        for (var i = 0; i < 100 && c.connected; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(revoked, isTrue);
+      expect(store.value, isNull);
+      expect(c.connected, isFalse);
+      expect(find.text('Nextcloud'), findsOneWidget);
+      expect(find.text('LibrePhotos'), findsOneWidget);
+      expect(find.text('alice'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets(
     'a restored LibrePhotos account opens a photo-only library with albums and no second login',
     (tester) async {
@@ -58,14 +175,14 @@ void main() {
       await tester.pumpWidget(
         NcloudApp(
           controller: c,
-          onSwitch: () => fail('cannot switch while signed in'),
+          onSwitch: (_) => fail('cannot switch while signed in'),
         ),
       );
       await tester.pumpAndSettle();
       expect(c.connected, isTrue);
       expect(c.error, isNull);
       expect(find.byTooltip('Drive'), findsNothing);
-      expect(find.text('Use Nextcloud'), findsNothing);
+      expect(find.text('Nextcloud'), findsNothing);
       expect(
         c.nativeAlbums.map((a) => a.name),
         containsAll(['Personal', 'Trip']),
@@ -88,16 +205,16 @@ void main() {
         find.byType(TextField).first,
         'https://drive.test',
       );
-      await tester.ensureVisible(find.text('Use LibrePhotos'));
-      await tester.tap(find.text('Use LibrePhotos'));
+      await tester.ensureVisible(find.text('LibrePhotos'));
+      await tester.tap(find.text('LibrePhotos'));
       await tester.pumpAndSettle();
       expect(find.text('Sign in to LibrePhotos'), findsOneWidget);
       expect(find.text('Username'), findsOneWidget);
       expect(find.text('Password'), findsOneWidget);
       expect(find.text('Connect server'), findsNothing);
       expect(find.text('https://drive.test'), findsNothing);
-      await tester.ensureVisible(find.text('Use Nextcloud'));
-      await tester.tap(find.text('Use Nextcloud'));
+      await tester.ensureVisible(find.text('Nextcloud'));
+      await tester.tap(find.text('Nextcloud'));
       await tester.pumpAndSettle();
       expect(find.text('Sign in to Nextcloud'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());

@@ -6,8 +6,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ncloud/app/browse_target.dart';
+import 'package:ncloud/app/provider_factory.dart';
 import 'package:ncloud/main.dart';
 
+import 'app_test.dart' show MemoryStore;
 import 'support/sample_library.dart';
 
 void main() {
@@ -44,6 +46,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final screen = tester.element(find.byType(Scaffold).first);
+    await tester.runAsync(() async {
+      for (final name in [
+        'ncloud',
+        for (final provider in CloudService.values) provider.id,
+      ]) {
+        await precacheImage(AssetImage('assets/$name.png'), screen);
+      }
+    });
     Future<void> capture(String name) async {
       final boundary =
           key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -78,6 +89,16 @@ void main() {
       }
     }
     await navigate(Destination.albums);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await capture('account');
+    await tester.tap(find.text('Reconnect'));
+    await tester.pumpAndSettle();
+    await capture('reconnect');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await tester.pumpAndSettle();
@@ -94,6 +115,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: ProviderApp(
+          store: MemoryStore(),
+          initial: CloudService.nextcloud,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await capture('login-nextcloud');
+    await tester.tap(find.text('LibrePhotos'));
+    await tester.pumpAndSettle();
+    await capture('login-librephotos');
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    await capture('login-librephotos-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
     debugDisableShadows = oldShadows;
   }, skip: !const bool.fromEnvironment('CAPTURE_UI'));
 }
