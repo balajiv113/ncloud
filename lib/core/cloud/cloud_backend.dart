@@ -20,6 +20,28 @@ abstract interface class LoginFlow {
 
 typedef PlaybackSource = ({Uri uri, Map<String, String> headers});
 
+typedef SsoProvider = ({String id, String name});
+typedef OpenAuthBrowser =
+    Future<Uri?> Function(Uri login, String callbackScheme);
+
+/// Public sign-in options discovered on the selected server, before any
+/// user credentials are submitted. A web-only provider cannot return to us.
+class SignInOptions {
+  const SignInOptions({this.providers = const [], this.webOnly = false});
+  final List<SsoProvider> providers;
+  final bool webOnly;
+}
+
+abstract interface class ServerSignIn {
+  Future<SignInOptions> signInOptions(Uri server);
+  Future<Account?> signInWithSso(
+    Uri server,
+    SsoProvider provider,
+    OpenAuthBrowser open,
+    bool Function() current,
+  );
+}
+
 /// What the server reports after storing an upload.
 class UploadResult {
   const UploadResult({this.etag, this.fileId});

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../app/app_controller.dart';
 import '../../app/provider_factory.dart';
 import '../account/provider_icon.dart';
@@ -28,8 +29,36 @@ class SettingsScreen extends StatelessWidget {
       builder: (dialog) => AlertDialog(
         scrollable: true,
         title: Text('Sign out of ${controller.serviceName}?'),
-        content: Text(
-          'This clears the login for ${owner.displayName}, backup rules, prepared imports and offline downloads from this device. Your phone originals and server files stay in place.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This clears the login for ${owner.displayName}, backup rules, prepared imports and offline downloads from this device. Your phone originals and server files stay in place.',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'For server account deletion, open your ${controller.serviceName} account settings or contact the server administrator. Signing out here does not close a browser SSO session.',
+              style: Theme.of(dialog).textTheme.bodySmall,
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                try {
+                  final server = normalizeServer(owner.serverLabel);
+                  if (!await launchUrl(
+                    server,
+                    mode: LaunchMode.externalApplication,
+                  )) {
+                    throw const CloudException('Could not open your server.');
+                  }
+                } catch (error) {
+                  if (dialog.mounted) showError(dialog, error);
+                }
+              },
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open server'),
+            ),
+          ],
         ),
         actions: [
           TextButton(

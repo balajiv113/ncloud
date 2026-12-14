@@ -486,6 +486,12 @@ class AppController extends ChangeNotifier implements StatusSink {
   Future<void> passwordLogin(String server, String user, String password) =>
       _session.passwordLogin(server, user, password);
 
+  Future<void> singleSignOn(
+    Uri server,
+    SsoProvider provider,
+    OpenAuthBrowser open,
+  ) => _session.singleSignOn(server, provider, open);
+
   Future<void> browserLogin(
     String server,
     Future<bool> Function(Uri) openBrowser,

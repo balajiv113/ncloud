@@ -18,6 +18,7 @@ class LibrePhotosBackend
         CloudDescribed,
         CloudAlbumWriter,
         CloudSearch,
+        ServerSignIn,
         MediaLibraryProvider {
   LibrePhotosBackend({http.Client? transport, SessionStore? store})
     : _client = LibrePhotosClient(transport: transport, store: store);
@@ -48,6 +49,16 @@ class LibrePhotosBackend
     String loginName,
     String appPassword,
   ) => _client.login(server, loginName, appPassword);
+  @override
+  Future<SignInOptions> signInOptions(Uri server) =>
+      _client.signInOptions(server);
+  @override
+  Future<Account?> signInWithSso(
+    Uri server,
+    SsoProvider provider,
+    OpenAuthBrowser open,
+    bool Function() current,
+  ) => _client.signInWithSso(server, provider, open, current);
   @override
   Future<void> signOut(Account account) async {
     _photos.clear();

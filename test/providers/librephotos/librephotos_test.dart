@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,134 @@ LibrePhotosAccount user({int expiry = 4102444800}) => LibrePhotosAccount(
 );
 
 void main() {
+  const config = {
+    'enabled': true,
+    'providers': [
+      {
+        'id': 'company',
+        'name': 'Company SSO',
+        'login_url': '/accounts/oidc/company/login/',
+      },
+    ],
+  };
+  testWidgets(
+    'server first: offer OIDC without asking for the IDP password and reset when the server changes',
+    (tester) async {
+      final store = MemoryStore();
+      final backend = LibrePhotosBackend(
+        transport: MockClient((r) async {
+          if (r.method == 'OPTIONS') {
+            return http.Response('', 200, headers: {'allow': 'POST, OPTIONS'});
+          }
+          expect(r.method, 'GET');
+          expect(r.url.path, '/sub/api/auth/sso/config/');
+          return reply(config);
+        }),
+      );
+      final app = AppController(store: store, client: backend);
+      await tester.pumpWidget(NcloudApp(controller: app));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).first,
+        'https://photos.test/sub',
+      );
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Continue with Company SSO'), findsOneWidget);
+      expect(find.text('Password'), findsNothing);
+      await tester.ensureVisible(find.text('Use a local LibrePhotos password'));
+      await tester.tap(find.text('Use a local LibrePhotos password'));
+      await tester.pumpAndSettle();
+      expect(find.text('Password'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextField).first,
+        'https://other.test',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Password'), findsNothing);
+      expect(find.text('Continue with Company SSO'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  test('web-only LibrePhotos does not offer an unusable mobile flow', () async {
+    final backend = LibrePhotosBackend(
+      transport: MockClient(
+        (r) async =>
+            r.method == 'OPTIONS' ? http.Response('', 404) : reply(config),
+      ),
+    );
+    addTearDown(backend.close);
+    final options = await backend.signInOptions(user().server);
+    expect(options.webOnly, isTrue);
+    expect(options.providers, isEmpty);
+  });
+
+  test(
+    'mobile SSO binds the browser return to the original server and PKCE attempt',
+    () async {
+      var exchanges = 0;
+      String? challenge;
+      final server = user().server;
+      final backend = LibrePhotosBackend(
+        transport: MockClient((r) async {
+          expect(r.url.origin, server.origin);
+          if (r.url.path.endsWith('/user/7/')) {
+            return reply({'id': 7, 'username': 'alice'});
+          }
+          expect(r.url.path, '/sub/api/auth/sso/mobile/token/');
+          exchanges++;
+          final body = jsonDecode(r.body);
+          expect(body['code'], 'test-code');
+          expect(
+            base64Url
+                .encode(
+                  sha256
+                      .convert(ascii.encode(body['code_verifier'] as String))
+                      .bytes,
+                )
+                .replaceAll('=', ''),
+            challenge,
+          );
+          return reply({'access': token(7), 'refresh': 'fixture'});
+        }),
+      );
+      addTearDown(backend.close);
+      const provider = (id: 'company', name: 'Company SSO');
+      final account = await backend.signInWithSso(server, provider, (
+        start,
+        scheme,
+      ) async {
+        expect(start.path, '/sub/api/auth/sso/mobile/start/company/');
+        expect(scheme, 'app.ncloud.ncloud');
+        challenge = start.queryParameters['code_challenge'];
+        expect(challenge, hasLength(43));
+        return Uri.parse(
+          start.queryParameters['redirect_uri']!,
+        ).replace(queryParameters: {'code': 'test-code'});
+      }, () => true);
+      expect(account!.displayName, 'alice');
+      await expectLater(
+        backend.signInWithSso(
+          server,
+          provider,
+          (_, _) async => Uri.parse('app.ncloud.ncloud://login/old?code=old'),
+          () => true,
+        ),
+        throwsA(isA<CloudException>()),
+      );
+      expect(
+        await backend.signInWithSso(
+          server,
+          provider,
+          (_, _) async => null,
+          () => true,
+        ),
+        isNull,
+      );
+      expect(exchanges, 1);
+    },
+  );
   testWidgets('compact provider list switches logins on a narrow screen', (
     tester,
   ) async {
@@ -71,6 +200,9 @@ void main() {
         store: store,
         transport: MockClient((r) async {
           final path = r.url.path;
+          if (path.endsWith('/sso/config/')) {
+            return reply({'enabled': false, 'providers': []});
+          }
           if (path.endsWith('/obtain/')) {
             final name = jsonDecode(r.body)['username'];
             final id = name == 'alice' ? 7 : 8;
@@ -209,8 +341,8 @@ void main() {
       await tester.tap(find.text('LibrePhotos'));
       await tester.pumpAndSettle();
       expect(find.text('Sign in to LibrePhotos'), findsOneWidget);
-      expect(find.text('Username'), findsOneWidget);
-      expect(find.text('Password'), findsOneWidget);
+      expect(find.text('Continue'), findsOneWidget);
+      expect(find.text('Password'), findsNothing);
       expect(find.text('Connect server'), findsNothing);
       expect(find.text('https://drive.test'), findsNothing);
       await tester.ensureVisible(find.text('Nextcloud'));

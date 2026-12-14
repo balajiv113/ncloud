@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.browser.customtabs.CustomTabsClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -25,6 +26,19 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         SyncUploadService.engine = flutterEngine
         SyncUploadService.hostAttached = true
+        // Auth Tabs return the result to the requesting activity. Avoid an
+        // exported scheme handler or a fallback browser that cannot return.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ncloud/auth_browser")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "authTabPackage") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
+                val candidates = listOfNotNull(CustomTabsClient.getPackageName(this, emptyList())) +
+                    packageManager.queryIntentActivities(browser, 0).map { it.activityInfo.packageName }
+                result.success(candidates.distinct().firstOrNull { CustomTabsClient.isAuthTabSupported(this, it) })
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.ncloud/sync_background")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

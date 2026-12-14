@@ -40,8 +40,11 @@ no account to create with us, and no telemetry.
 ## LibrePhotos (feature branch)
 
 Select **LibrePhotos** at the top of the sign-in screen, enter your server's HTTPS
-base address (without `/api`), username and password. The app stores the
-returned session in platform secure storage, not your LibrePhotos password.
+base address (without `/api`) and tap **Continue**. nCloud checks the server's
+sign-in options before asking for credentials. Use a local LibrePhotos username
+and password, or choose a supported single sign-on provider. Enter identity
+provider credentials only in the browser. The app stores the returned session
+in platform secure storage, not your password.
 Use **Settings → Reconnect** for the same account. To change services or users,
 sign out first. This clears local account data including offline downloads and
 backup rules. Both providers use the same app ID; this branch is not a second
@@ -58,7 +61,28 @@ the media; standalone XMP companions are not uploaded.
 General file management, server folder destinations, Nextcloud user/group
 shares and automatic removal of phone originals are not available for
 LibrePhotos. A server import acknowledgement is not an independent verification
-of a recoverable original. Login uses standard LibrePhotos accounts, not SSO.
+of a recoverable original.
+
+### LibrePhotos single sign-on (OIDC)
+
+LibrePhotos 1.8.0 supports browser SSO for its website but does not include
+the mobile exchange endpoints. Use a server build with [mobile SSO support](https://github.com/LibrePhotos/librephotos/blob/dev/apps/docs/docs/user-guide/settings/single-sign-on.md#mobile-app)
+(documented for 1.9.0). Configure OIDC and the public URL on LibrePhotos.
+Add the nCloud callback to the server's allowed mobile redirects and restart
+the backend, retaining the entries you already use. For example:
+
+```
+MOBILE_SSO_REDIRECTS=librephotos://,app.ncloud.ncloud://login
+```
+
+This is the return from **LibrePhotos to the mobile app**, not the redirect
+registered with the identity provider. The browser handles SSO and MFA.
+On Android an Auth Tab capable browser is required. On iOS the app uses
+the system web authentication session.
+nCloud checks the return against the current sign-in attempt and exchanges a
+one-time code with LibrePhotos using PKCE. The standard reconnect and
+single-account checks apply. Signing out of nCloud does not sign you out of
+your browser's identity provider.
 
 The optional `test/providers/librephotos/librephotos_live_test.dart` fixture
 expects a **disposable** loopback instance at `http://localhost:18092`, with a

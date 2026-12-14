@@ -65,22 +65,33 @@ class AccountSession {
     return (account: restored, current: current());
   }
 
-  Future<void> passwordLogin(
-    String server,
-    String user,
-    String password,
+  Future<void> passwordLogin(String server, String user, String password) =>
+      _signIn(
+        (_) => client.authenticate(normalizeServer(server), user, password),
+      );
+
+  Future<void> singleSignOn(
+    Uri server,
+    SsoProvider provider,
+    OpenAuthBrowser open,
+  ) => _signIn(
+    (current) =>
+        (client as ServerSignIn).signInWithSso(server, provider, open, current),
+  );
+
+  Future<void> _signIn(
+    Future<Account?> Function(bool Function() current) authenticate,
   ) async {
+    if (signingIn || disposed()) return;
     final version = ++_version;
     signingIn = true;
     status.error = null;
     onChanged();
     try {
-      final result = await client.authenticate(
-        normalizeServer(server),
-        user,
-        password,
+      final result = await authenticate(
+        () => version == _version && !disposed(),
       );
-      if (version != _version) return;
+      if (result == null || version != _version || disposed()) return;
       await _accept(result);
     } catch (e) {
       if (version == _version) status.error = errorMessage(e);

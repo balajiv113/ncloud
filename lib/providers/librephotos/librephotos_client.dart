@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/http.dart' as http;
 
 import '../../core/cloud/cloud_backend.dart';
@@ -126,6 +128,149 @@ class LibrePhotosClient {
       'remember_me': true,
       'renewable': true,
     });
+    return _profile(server, tokens, username);
+  }
+
+  Future<SignInOptions> signInOptions(Uri server) async {
+    final config = await _send(
+      http.Request('GET', url(server, 'api/auth/sso/config/')),
+    );
+    if (config.statusCode == 404) {
+      await config.stream.drain<void>();
+      return const SignInOptions();
+    }
+    final data = await _decode(config);
+    if (data is! Json || data['enabled'] is! bool) {
+      throw const CloudException(
+        'This address did not return LibrePhotos sign-in options.',
+      );
+    }
+    if (data['enabled'] != true) return const SignInOptions();
+    // 1.8 has browser OIDC configuration but no mobile code exchange. Do
+    // not offer a browser flow that can only log into the web interface.
+    final mobile = await _send(
+      http.Request('OPTIONS', url(server, 'api/auth/sso/mobile/token/')),
+    );
+    final code = mobile.statusCode;
+    final allow = mobile.headers['allow'];
+    await mobile.stream.drain<void>().timeout(const Duration(seconds: 15));
+    if (code == 404 ||
+        code == 405 ||
+        (allow != null && !allow.contains('POST')) ||
+        (mobile.headers['content-type'] ?? '').contains('text/html')) {
+      return const SignInOptions(webOnly: true);
+    }
+    if (code < 200 || code >= 300) {
+      throw const CloudException(
+        'Could not check LibrePhotos mobile single sign-on.',
+      );
+    }
+    final providers = <SsoProvider>[];
+    for (final row
+        in (data['providers'] as List? ?? const []).whereType<Json>()) {
+      final id = row['id'];
+      if (id is! String ||
+          id.isEmpty ||
+          id.contains('/') ||
+          id == '.' ||
+          id == '..') {
+        continue;
+      }
+      final name = (row['name'] as String? ?? '').trim();
+      providers.add((id: id, name: name.isEmpty ? id : name));
+    }
+    if (providers.isEmpty) {
+      throw const CloudException(
+        'The server has SSO enabled but did not list any sign-in providers.',
+      );
+    }
+    return SignInOptions(providers: providers);
+  }
+
+  static String _randomKey() => base64Url
+      .encode(List<int>.generate(32, (_) => _random.nextInt(256)))
+      .replaceAll('=', '');
+  static final _random = Random.secure();
+
+  Future<LibrePhotosAccount?> signInWithSso(
+    Uri server,
+    SsoProvider provider,
+    OpenAuthBrowser open,
+    bool Function() current,
+  ) async {
+    if (!current()) return null;
+    // LibrePhotos handles OIDC with its configured identity provider. Only
+    // the initiating app has the PKCE verifier. Bind the callback to this
+    // attempt and always redeem against the original HTTPS server.
+    final verifier = _randomKey();
+    final challenge = base64Url
+        .encode(sha256.convert(ascii.encode(verifier)).bytes)
+        .replaceAll('=', '');
+    final callback = Uri(
+      scheme: 'app.ncloud.ncloud',
+      host: 'login',
+      path: '/${_randomKey()}',
+    );
+    final login = url(server, 'api/auth/sso/mobile/start/${provider.id}/', {
+      'redirect_uri': callback.toString(),
+      'code_challenge': challenge,
+    });
+    final answer = await open(
+      login,
+      callback.scheme,
+    ).timeout(const Duration(minutes: 10));
+    if (answer == null || !current()) return null;
+    if (answer.scheme != callback.scheme ||
+        answer.authority != callback.authority ||
+        answer.path != callback.path ||
+        answer.hasFragment) {
+      throw const CloudException(
+        'This sign-in response does not match the current request. Start again.',
+      );
+    }
+    final reason = answer.queryParameters['sso_error'];
+    if (reason == 'provider_cancelled') return null;
+    if (reason != null) {
+      throw CloudException(switch (reason) {
+        'public_url_not_configured' =>
+          'The LibrePhotos administrator must configure the public server URL.',
+        'email_not_verified' =>
+          'Verify your email with the sign-in provider first.',
+        'signup_disabled' =>
+          'Ask the LibrePhotos administrator to create or link your account.',
+        _ =>
+          'LibrePhotos could not complete single sign-on. Check your account and try again.',
+      });
+    }
+    final code = answer.queryParametersAll['code']?.singleOrNull;
+    if (code == null || code.isEmpty) {
+      throw const CloudException('No sign-in code was returned. Start again.');
+    }
+    final response = await _send(
+      http.Request('POST', url(server, 'api/auth/sso/mobile/token/'))
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode({
+          'code': code,
+          'code_verifier': verifier,
+          'renewable': true,
+        }),
+    );
+    if (response.statusCode == 400) {
+      await response.stream.drain<void>();
+      throw const CloudException(
+        'The sign-in code expired or was rejected. Start again.',
+      );
+    }
+    final tokens = await _decode(response) as Json;
+    if (!current()) return null;
+    return _profile(server, tokens, 'LibrePhotos');
+  }
+
+  Future<LibrePhotosAccount> _profile(
+    Uri server,
+    Json tokens,
+    String username,
+  ) async {
     final access = tokens['access'] as String;
     final id = _claims(access)['user_id'].toString();
     if (int.tryParse(id) == null) {

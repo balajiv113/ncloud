@@ -1,9 +1,15 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/app_controller.dart';
 import '../../app/provider_factory.dart';
 import '../../core/ui/messages.dart';
+import '../../core/cloud/cloud_backend.dart';
+import '../../models.dart' show normalizeServer;
 import 'provider_icon.dart';
 import '../settings/privacy_screen.dart';
 
@@ -71,13 +77,99 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _showPassword = false;
   bool _appPassword = false;
   bool get _passwordLogin => serviceFor(c.client).login == LoginMethod.password;
-  bool get _credentials => _passwordLogin || _appPassword;
+  SignInOptions? _options;
+  Uri? _checkedServer;
+  String? _discoveryError;
+  bool _checking = false;
+  bool _local = false;
+  bool get _discover => c.client is ServerSignIn;
+  bool get _credentials =>
+      _appPassword || (_passwordLogin && (!_discover || _local));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.reconnecting && _discover) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkServer();
+      });
+    }
+  }
+
+  Future<void> _checkServer() async {
+    if (_checking || c.signingIn) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _checking = true;
+      _discoveryError = null;
+    });
+    try {
+      final server = normalizeServer(_server.text);
+      final options = await (c.client as ServerSignIn)
+          .signInOptions(server)
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      _options = options;
+      _checkedServer = server;
+      _local = options.providers.isEmpty && !options.webOnly;
+    } on FormatException catch (error) {
+      _discoveryError = error.message;
+    } on Object {
+      _discoveryError =
+          'Could not load sign-in options. Check the HTTPS server address and try again.';
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<Uri?> _openBrowser(Uri login, String scheme) async {
+    try {
+      String? browser;
+      if (Platform.isAndroid) {
+        browser = await const MethodChannel(
+          'app.ncloud/auth_browser',
+        ).invokeMethod<String>('authTabPackage');
+        if (browser == null) {
+          throw const CloudException(
+            'Install or update a browser with Android Auth Tab support, such as Chrome, to use single sign-on.',
+          );
+        }
+        if (!mounted || !c.signingIn) return null;
+      }
+      return Uri.parse(
+        await FlutterWebAuth2.authenticate(
+          url: login.toString(),
+          callbackUrlScheme: scheme,
+          options: FlutterWebAuth2Options(
+            preferAuthTabs: true,
+            customTabsPackageOrder: browser == null ? null : [browser],
+          ),
+        ),
+      );
+    } on PlatformException catch (error) {
+      if (error.code == 'CANCELED' || error.code == 'CANCELLED') return null;
+      throw const CloudException(
+        'Could not open the browser for single sign-on.',
+      );
+    }
+  }
+
+  void _selectMethod(bool local) {
+    setState(() {
+      _local = local;
+      _password.clear();
+      _showPassword = false;
+      _discoveryError = null;
+    });
+  }
 
   void _submit() {
     if (c.signingIn) return;
     FocusScope.of(context).unfocus();
     final server = _server.text.trim();
-    if (_credentials) {
+    if (_discover && !_local) {
+      if (_options == null) _checkServer();
+    } else if (_credentials) {
       c.passwordLogin(server, _user.text.trim(), _password.text);
     } else {
       c.browserLogin(
@@ -121,7 +213,9 @@ class _LoginScreenState extends State<LoginScreen> {
         borderSide: BorderSide(color: colors.primary, width: 1.8),
       ),
     );
-    final action = _passwordLogin
+    final action = _discover && !_local
+        ? 'Continue'
+        : _passwordLogin
         ? 'Sign in'
         : _appPassword
         ? 'Sign in with app password'
@@ -199,7 +293,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         reconnecting
                             ? 'Sign in again as ${c.account?.displayName}. Your offline files and backup settings will stay on this device.'
                             : _passwordLogin
-                            ? 'Use the username and password for your ${provider.label} server.'
+                            ? _local
+                                  ? 'Use your local ${provider.label} password, not your identity provider password.'
+                                  : _options == null
+                                  ? 'Enter your server address to find available sign-in methods.'
+                                  : 'Choose how to sign in to your server.'
                             : _appPassword
                             ? 'Create an app password in ${provider.label} security settings. Don’t use your main password.'
                             : 'Enter your server address, then approve access in your browser.',
@@ -209,7 +307,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 22),
-                      if (c.error case final error?) ...[
+                      if (_discoveryError ?? c.error case final error?) ...[
                         Semantics(
                           liveRegion: true,
                           child: MessageCard(message: error, isError: true),
@@ -220,7 +318,23 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _server,
                         readOnly: reconnecting,
                         maxLines: reconnecting ? null : 1,
-                        enabled: !c.signingIn,
+                        enabled: !c.signingIn && !_checking,
+                        onChanged: (_) {
+                          if (!_discover ||
+                              (_options == null &&
+                                  _discoveryError == null &&
+                                  !_local)) {
+                            return;
+                          }
+                          setState(() {
+                            _options = null;
+                            _checkedServer = null;
+                            _local = false;
+                            _password.clear();
+                            _user.clear();
+                            _discoveryError = null;
+                          });
+                        },
                         keyboardType: TextInputType.url,
                         textInputAction: _credentials
                             ? TextInputAction.next
@@ -284,18 +398,54 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ],
                       const SizedBox(height: 20),
-                      FilledButton.icon(
-                        onPressed: c.signingIn ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(52),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(15),
+                      if (_checking)
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Checking sign-in options',
+                        )
+                      else if (_options != null && !_local) ...[
+                        if (_options!.webOnly)
+                          const Text(
+                            'This server supports web SSO only. Mobile sign-in needs LibrePhotos 1.9 or later with nCloud enabled. Ask your administrator or use a local LibrePhotos password.',
                           ),
+                        for (final entry in _options!.providers)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: FilledButton.icon(
+                              icon: const Icon(Icons.open_in_browser),
+                              label: Text('Continue with ${entry.name}'),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(52),
+                              ),
+                              onPressed: c.signingIn
+                                  ? null
+                                  : () => c.singleSignOn(
+                                      _checkedServer!,
+                                      entry,
+                                      _openBrowser,
+                                    ),
+                            ),
+                          ),
+                        if (_options!.providers.isNotEmpty)
+                          const Text(
+                            'Your browser will open. If it doesn’t return, ask your administrator to allow app.ncloud.ncloud://login in MOBILE_SSO_REDIRECTS.',
+                            textAlign: TextAlign.center,
+                          ),
+                      ] else
+                        FilledButton.icon(
+                          onPressed: c.signingIn ? null : _submit,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                          ),
+                          iconAlignment: IconAlignment.end,
+                          icon: const Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 20,
+                          ),
+                          label: Text(action, textAlign: TextAlign.center),
                         ),
-                        iconAlignment: IconAlignment.end,
-                        icon: const Icon(Icons.arrow_forward_rounded, size: 20),
-                        label: Text(action, textAlign: TextAlign.center),
-                      ),
                       if (c.signingIn) ...[
                         const SizedBox(height: 18),
                         const LinearProgressIndicator(),
@@ -315,7 +465,21 @@ class _LoginScreenState extends State<LoginScreen> {
                           onPressed: c.canCancelLogin ? c.cancelLogin : null,
                           child: const Text('Cancel sign-in'),
                         ),
-                      ] else if (!_passwordLogin)
+                      ] else if (_discover &&
+                          !_checking &&
+                          (_options?.webOnly == true ||
+                              _options?.providers.isNotEmpty == true ||
+                              _discoveryError != null ||
+                              (_local && _options == null)))
+                        TextButton(
+                          onPressed: () => _selectMethod(!_local),
+                          child: Text(
+                            _local
+                                ? 'Use single sign-on'
+                                : 'Use a local LibrePhotos password',
+                          ),
+                        )
+                      else if (!_passwordLogin)
                         TextButton(
                           onPressed: () {
                             FocusScope.of(context).unfocus();
