@@ -1096,7 +1096,7 @@ class _Uploader {
     _Item item,
     RemoteChecksum? file,
     int size,
-    String fingerprint,
+    String? fingerprint,
   ) async {
     if (!pair.trustNameSize ||
         (item.previous != null &&
@@ -1109,6 +1109,9 @@ class _Uploader {
         file.etag?.isNotEmpty != true ||
         (item.entry.modified - file.modified!.millisecondsSinceEpoch).abs() >
             1000) {
+      return false;
+    }
+    if (file.sha1 != null && fingerprint != null && file.sha1 != fingerprint) {
       return false;
     }
     await _record(
@@ -1225,6 +1228,14 @@ class _Uploader {
     ]);
     if (folder == null) return false;
     final sameNamed = folder.byName[item.path.last];
+    if (await _trustListed(
+      item,
+      sameNamed,
+      expected,
+      item.previous?.fingerprint,
+    )) {
+      return true;
+    }
     if (expected < 0 ? sameNamed == null : !folder.sizes.contains(expected)) {
       return false;
     }

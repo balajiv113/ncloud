@@ -228,14 +228,14 @@ void main() {
         expect(progress.recognised, 120);
         expect(server.checksumListings, 1);
         expect(server.stats, 1, reason: 'only the destination folder itself');
-        expect(device.exports, 120);
+        expect(device.exports, 0);
         expect(server.downloads, 0);
         expect(server.uploads, 0);
         final receipt = await journal.receipt('p', 'local', ['image0.jpg']);
-        expect(receipt?['fingerprint'], sha1Of(bytes(0)));
+        expect(receipt?['fingerprint'], isNull);
         expect(receipt?['verified_revision'], isNotNull);
         await run(concurrency: 8);
-        expect(progress.recognised, 0);
+        expect(progress.recognised, 120);
         expect(device.exports, 120);
         expect(
           server.stats,
@@ -500,7 +500,7 @@ void main() {
         expect(server.downloads, 0);
         expect(progress.recognised, 1);
         final receipt = await journal.receipt('p', 'local', ['a.jpg']);
-        expect(receipt?['fingerprint'], sha1Of(bytes(5)));
+        expect(receipt?['fingerprint'], isNull);
         expect(receipt?['verified_revision'], isNotNull);
         expect(receipt?['target_version'], startsWith('metadata:'));
         device.add('copy.jpg', bytes(5));
@@ -525,10 +525,7 @@ void main() {
         );
         await run(trustNameSize: true);
         expect(server.files['Backup/Camera/a.jpg']!.bytes, bytes(6));
-        expect(
-          server.files[server.uploadLog.single.path.join('/')]!.bytes,
-          bytes(5),
-        );
+        expect(server.uploadLog, isEmpty);
         expect(server.downloads, 0);
       },
     );

@@ -298,7 +298,9 @@ Future<RemovalPlan> verify({
         return;
       }
       final parent = receipt.target.take(receipt.target.length - 1).toList();
-      if (receipt.metadataOnly && receipt.fingerprint == null) {
+      if (receipt.metadataOnly &&
+          receipt.fingerprint == null &&
+          !pair.trustNameSize) {
         reasons[key] = KeepReason.notBackedUp;
         details[key] = 'Run backup again to calculate the phone checksum.';
         return;

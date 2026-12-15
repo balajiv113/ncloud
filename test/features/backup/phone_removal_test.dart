@@ -506,7 +506,6 @@ void main() {
         );
         await run();
         final checked = await plan();
-        expect(checked.removable.single.receipt.fingerprint, sha1Of(data));
         expect((await remove(checked)).removed, 1);
         expect(server.downloads, 0);
         expect(server.uploads, 0);
