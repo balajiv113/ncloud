@@ -325,11 +325,12 @@ Future<RemovalPlan> verify({
       // The revision is the quick proof. A file that was moved, or touched by
       // the server, has a new one, so its checksum is compared instead: the same
       // checksum is the same file.
-      // Legacy metadata matching could store a local fingerprint without
-      // comparing the remote bytes. Only trust a proven revision in that mode.
-      final expected =
-          receipt.verifiedRevision ??
-          (pair.trustNameSize || receipt.metadataOnly ? null : parts.first);
+      // A name-matched revision is trusted only while the matching option is on.
+      final trusted = !receipt.metadataOnly || pair.trustNameSize;
+      final expected = trusted
+          ? receipt.verifiedRevision ??
+                (receipt.metadataOnly ? null : parts.first)
+          : null;
       if (_bare(expected).isEmpty ||
           expected!.startsWith('W/') ||
           _bare(onServer.etag) != _bare(expected) ||
@@ -423,7 +424,10 @@ Future<(KeepReason, String)?> _checksumProblem(
         'no checksum or strong revision available',
       );
     }
-    if (_bare(receipt.verifiedRevision) == _bare(revision)) return null;
+    if ((!receipt.metadataOnly || pair.trustNameSize) &&
+        _bare(receipt.verifiedRevision) == _bare(revision)) {
+      return null;
+    }
     if (!verifyByDownload) {
       return (
         KeepReason.needsDownload,

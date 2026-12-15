@@ -465,7 +465,26 @@ void main() {
     );
 
     test(
-      'old metadata matches get a local checksum and wait for server proof',
+      'a name match is removable with the option on and not once it is off',
+      () async {
+        trustNameSize = true;
+        device.add('Trips/a.jpg', bytes(9));
+        server.put(
+          'Backup/Camera/Trips/a.jpg',
+          bytes(9),
+          modified: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        );
+        await run();
+        expect(server.downloads, 0);
+        expect((await plan()).removable.map((f) => f.path.last), ['a.jpg']);
+        expect(server.downloads, 0);
+        trustNameSize = false;
+        expect((await plan()).removable, isEmpty);
+      },
+    );
+
+    test(
+      'a legacy metadata match is removable after one backup run with the option on',
       () async {
         trustNameSize = true;
         const path = ['Trips', 'a.jpg'];
@@ -486,10 +505,6 @@ void main() {
           size: data.length,
         );
         await run();
-        expect((await plan()).kept.single.reason, KeepReason.needsDownload);
-        await run();
-        expect(device.exports, 1);
-        server.put(remote, data, sha1: sha1Of(data));
         final checked = await plan();
         expect(checked.removable.single.receipt.fingerprint, sha1Of(data));
         expect((await remove(checked)).removed, 1);

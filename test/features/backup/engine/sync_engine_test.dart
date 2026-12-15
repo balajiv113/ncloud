@@ -501,7 +501,7 @@ void main() {
         expect(progress.recognised, 1);
         final receipt = await journal.receipt('p', 'local', ['a.jpg']);
         expect(receipt?['fingerprint'], sha1Of(bytes(5)));
-        expect(receipt?['verified_revision'], isNull);
+        expect(receipt?['verified_revision'], isNotNull);
         expect(receipt?['target_version'], startsWith('metadata:'));
         device.add('copy.jpg', bytes(5));
         await run(trustNameSize: true);

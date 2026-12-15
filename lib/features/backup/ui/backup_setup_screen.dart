@@ -649,7 +649,7 @@ class _BackupSetupScreenState extends State<BackupSetupScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Trust matching name, size and date'),
                 subtitle: const Text(
-                  'Calculate a local checksum and compare it when available. If the server has no checksum, skip downloading matching files during backup. Cleanup still requires verified content.',
+                  'Skip downloads when the name, size and modification time match in the same folder. Cleanup also trusts these matches, so a phone original can be removed without comparing contents. Different files can share these details. Off by default.',
                 ),
                 value: _trustNameSize,
                 onChanged: _busy

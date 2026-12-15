@@ -1117,6 +1117,7 @@ class _Uploader {
       'metadata:${file.etag}|$size',
       fingerprint,
       size,
+      verifiedRevision: file.etag?.startsWith('W/') == true ? null : file.etag,
     );
     _finishRow(item);
     _progress.wasOnServer(size, engine._clock());
