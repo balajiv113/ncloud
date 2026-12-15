@@ -1244,6 +1244,8 @@ class _Uploader {
     final estimate = expected < 0
         ? sameNamed!.size.clamp(0, engine.bigFile + 1)
         : expected;
+    // ignore: avoid_print
+    print(_copyReason(item, sameNamed, expected));
     final lane = _laneFor(estimate);
     await lane.held.acquire(estimate);
     try {
@@ -1251,6 +1253,16 @@ class _Uploader {
     } finally {
       lane.held.release(estimate);
     }
+  }
+
+  String _copyReason(_Item item, RemoteChecksum? file, int size) {
+    final serverMs = file?.modified?.millisecondsSinceEpoch;
+    return 'NCLOUD_COPY name=${item.entry.name} '
+        'phoneSize=$size serverSize=${file?.size} '
+        'phoneMs=${item.entry.modified} serverMs=$serverMs '
+        'dateDiffMs=${serverMs == null ? null : item.entry.modified - serverMs} '
+        'serverSha1=${file?.sha1 != null} etag=${file?.etag != null} '
+        'trustNameSize=${pair.trustNameSize}';
   }
 
   Future<bool> _compareContent(_Item item, _Lane lane, int expected) async {
