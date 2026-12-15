@@ -20,8 +20,11 @@ android {
         }
     }
 
+    val previewBuild = providers.gradleProperty("ncloudPreview").isPresent
+
     defaultConfig {
         applicationId = "app.ncloud.ncloud"
+        manifestPlaceholders["appLabel"] = if (previewBuild) "nCloud Preview" else "nCloud"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -57,6 +60,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            applicationIdSuffix = if (previewBuild) ".preview" else null
             // CI uses a persistent preview key so updates install over each other.
             signingConfig = when {
                 uploadKeystore != null -> signingConfigs.getByName("upload")
