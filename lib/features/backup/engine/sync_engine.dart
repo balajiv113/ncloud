@@ -1244,8 +1244,7 @@ class _Uploader {
     final estimate = expected < 0
         ? sameNamed!.size.clamp(0, engine.bigFile + 1)
         : expected;
-    // ignore: avoid_print
-    print(_copyReason(item, sameNamed, expected));
+    _progress.note(_copyReason(item, sameNamed, expected));
     final lane = _laneFor(estimate);
     await lane.held.acquire(estimate);
     try {
@@ -1256,13 +1255,21 @@ class _Uploader {
   }
 
   String _copyReason(_Item item, RemoteChecksum? file, int size) {
-    final serverMs = file?.modified?.millisecondsSinceEpoch;
-    return 'NCLOUD_COPY name=${item.entry.name} '
-        'phoneSize=$size serverSize=${file?.size} '
-        'phoneMs=${item.entry.modified} serverMs=$serverMs '
-        'dateDiffMs=${serverMs == null ? null : item.entry.modified - serverMs} '
-        'serverSha1=${file?.sha1 != null} etag=${file?.etag != null} '
-        'trustNameSize=${pair.trustNameSize}';
+    if (file == null) {
+      return 'Copied to compare: no file with this name on server';
+    }
+    if (file.size != size) {
+      return 'Copied to compare: server size ${file.size} differs from $size';
+    }
+    final serverMs = file.modified?.millisecondsSinceEpoch;
+    if (serverMs == null) {
+      return 'Copied to compare: server has no modified time';
+    }
+    final diff = item.entry.modified - serverMs;
+    if (diff.abs() > 1000) {
+      return 'Copied to compare: date differs by ${(diff / 1000).toStringAsFixed(0)} s';
+    }
+    return 'Copied to compare: name, size and date match but checksum rules apply';
   }
 
   Future<bool> _compareContent(_Item item, _Lane lane, int expected) async {
