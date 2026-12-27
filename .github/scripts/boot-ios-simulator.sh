@@ -4,7 +4,7 @@ set -euo pipefail
 trap 'touch "$RUNNER_TEMP/ncloud-simulator-failed"' ERR
 start=$SECONDS
 # The simulator that goes with the Xcode this job pins (see DEVELOPER_DIR).
-runtime="com.apple.CoreSimulator.SimRuntime.iOS-26-2"
+runtime="com.apple.CoreSimulator.SimRuntime.iOS-27-2"
 device=$(xcrun simctl list devices available --json | jq -er --arg runtime "$runtime" \
   '.devices[$runtime][] | select(.name == "iPhone 17") | .udid' | head -n 1)
 test -n "$device"

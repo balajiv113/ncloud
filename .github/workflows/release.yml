@@ -69,11 +69,11 @@ jobs:
   ios:
     needs: plan
     if: github.event_name == 'release' || inputs.platform != 'android'
-    runs-on: macos-26
+    runs-on: xcode-27 # macOS 27
     timeout-minutes: 90
     environment: store-release
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       TRACK: ${{ needs.plan.outputs.track }}
       VERSION: ${{ needs.plan.outputs.version }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
