@@ -297,10 +297,10 @@ jobs:
             --notes "Android preview for testing. Use Add backup to choose a device source or a one-time Google Photos or Snapchat export. Repeat schedules apply only to device backups. Device originals stay by default; eligible photo backups can opt into system trash after verified uploads. Editing a backed-up file may update its Nextcloud copy. This APK uses a development signer, not a production store signature."
 
   ios:
-    runs-on: xcode-27 # macOS 27
-    timeout-minutes: 30
+    runs-on: macos-15-intel # Apple silicon runners are short on capacity
+    timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
       - name: Start simulator while dependencies and app compile
@@ -321,7 +321,7 @@ jobs:
           path: |
             ios/Pods
             ~/Library/Caches/CocoaPods
-          key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-27.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
+          key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-26.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
       - name: Configure simulator fixture and install pods
         run: |
           plutil -lint ios/Runner/PrivacyInfo.xcprivacy
@@ -338,10 +338,10 @@ jobs:
             ~/Library/Caches/CocoaPods
           key: ${{ steps.pods.outputs.cache-primary-key }}
       - name: Build iOS simulator checks once
-        timeout-minutes: 15
+        timeout-minutes: 45
         run: |
           start=$SECONDS
-          for attempt in $(seq 1 300); do
+          for attempt in $(seq 1 900); do
             if [ -f "$RUNNER_TEMP/ncloud-simulator-failed" ]; then
               cat "$RUNNER_TEMP/ncloud-simulator-boot.log"
               exit 1
@@ -351,13 +351,13 @@ jobs:
           done
           if [ ! -s "$RUNNER_TEMP/ncloud-simulator-device" ]; then
             cat "$RUNNER_TEMP/ncloud-simulator-boot.log"
-            echo "Simulator discovery did not finish within 300 seconds." >&2
+            echo "Simulator discovery did not finish within 900 seconds." >&2
             exit 1
           fi
           device=$(cat "$RUNNER_TEMP/ncloud-simulator-device")
           xcodebuild build-for-testing \
             -workspace ios/Runner.xcworkspace -scheme Runner \
-            -configuration Debug -destination "platform=iOS Simulator,id=$device,arch=arm64" \
+            -configuration Debug -destination "platform=iOS Simulator,id=$device,arch=x86_64" \
             -derivedDataPath "$RUNNER_TEMP/ncloud-ios-simulator" \
             FLUTTER_TARGET="$GITHUB_WORKSPACE/integration_test/mobile_test.dart" \
             CODE_SIGNING_ALLOWED=NO -quiet
@@ -365,10 +365,10 @@ jobs:
       - name: Validate app and SDK privacy manifests
         run: bash tool/check_stores.sh "$RUNNER_TEMP/ncloud-ios-simulator/Build/Products/Debug-iphonesimulator/Runner.app"
       - name: Wait for early simulator boot and seed Photos
-        timeout-minutes: 6
+        timeout-minutes: 16
         run: |
           start=$SECONDS
-          for attempt in $(seq 1 300); do
+          for attempt in $(seq 1 900); do
             if [ -f "$RUNNER_TEMP/ncloud-simulator-failed" ]; then
               cat "$RUNNER_TEMP/ncloud-simulator-boot.log"
               exit 1
@@ -384,7 +384,7 @@ jobs:
             | base64 --decode > "$RUNNER_TEMP/ncloud-probe.png"
           xcrun simctl addmedia "$device" "$RUNNER_TEMP/ncloud-probe.png"
       - name: Run native and Photos UI tests in one XCTest session
-        timeout-minutes: 10
+        timeout-minutes: 30
         run: |
           start=$SECONDS
           device=$(cat "$RUNNER_TEMP/ncloud-simulator-device")
@@ -392,7 +392,7 @@ jobs:
             -workspace ios/Runner.xcworkspace -scheme Runner \
             -configuration Debug \
             -derivedDataPath "$RUNNER_TEMP/ncloud-ios-simulator" \
-            -destination "platform=iOS Simulator,id=$device,arch=arm64" \
+            -destination "platform=iOS Simulator,id=$device,arch=x86_64" \
             -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/ncloud-ios-tests.xcresult" \
             -quiet
@@ -412,14 +412,14 @@ jobs:
           path: ${{ runner.temp }}/ncloud-ios-tests.xcresult
           if-no-files-found: ignore
       - name: Run shared mobile contract and PhotoKit checks without rebuilding
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
           start=$SECONDS
           device=$(cat "$RUNNER_TEMP/ncloud-simulator-device")
           xcrun simctl launch "$device" app.ncloud.ncloud \
             --enable-checked-mode --verify-entry-points \
             --vm-service-port=8585 --disable-service-auth-codes
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 120); do
             if curl -fsS http://127.0.0.1:8585/getVM > /dev/null; then break; fi
             sleep 1
           done
@@ -439,10 +439,10 @@ jobs:
 
   ios-release:
     if: github.event_name == 'workflow_dispatch' && inputs.build_ios
-    runs-on: xcode-27 # macOS 27
-    timeout-minutes: 20
+    runs-on: macos-15-intel # Apple silicon runners are short on capacity
+    timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
@@ -456,7 +456,7 @@ jobs:
           path: |
             ios/Pods
             ~/Library/Caches/CocoaPods
-          key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-27.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
+          key: pods-${{ runner.os }}-${{ runner.arch }}-xcode-26.2-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('ios/Podfile', 'ios/Podfile.lock', 'pubspec.lock') }}
       - run: flutter build ios --release --no-codesign --no-pub
       - run: bash tool/check_stores.sh build/ios/iphoneos/Runner.app
       - uses: actions/upload-artifact@v4
