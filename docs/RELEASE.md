@@ -116,8 +116,8 @@ Use TestFlight for device testing; the unsigned CI app is not an installer.
 
 ## Listing and review
 
-- App Store name: **nCloud: Own Your Photos** (plain "nCloud" is taken there).
-  Suggested subtitle: **Back up photos and files**. Short description: **Browse, import and back up
+- Name on both stores: **nCloud - Photos & Files** (plain "nCloud" is taken on
+  the App Store). Suggested App Store subtitle: **Own your photos**. Short description: **Browse, import and back up
   photos and files on your own Nextcloud server.** Explain that a separate
   HTTPS Nextcloud account is required. Provide a working review account on a
   disposable server containing sample media and no personal files.
