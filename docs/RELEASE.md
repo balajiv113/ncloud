@@ -1,8 +1,69 @@
 # Store release
 
+## Publishing
+
+Merge to `main`, wait for **Build and test** to pass, then publish a GitHub
+Release with a new `vX.Y.Z` tag:
+
+| GitHub Release | App Store | Google Play |
+| --- | --- | --- |
+| Marked **pre-release** | TestFlight | Closed testing |
+| Full release | Submitted for review, released on approval | Production |
+
+```
+gh release create v1.0.0 --target main --prerelease --title v1.0.0 --notes "What changed"
+```
+
+The release text becomes the App Store and Play release notes (Play keeps the
+first 500 characters); TestFlight builds carry none. The tag sets the version;
+the build number is generated. To retry a store, use **Re-run failed jobs**.
+Use a new version after the App Store has released one. Changing a pre-release
+into a full release does not publish it: create a new version instead.
+**Actions → Publish to stores → Run workflow** uploads a testing build of
+`main` without a release. `vX.Y.Z-preview.N` releases never reach the stores.
+
+## One-time setup
+
+Credentials live in the `store-release` GitHub environment, readable only from
+`main` and `v*` tags. Anyone who can push a `v*` tag can use them, so limit
+write access to the repository.
+
+### Apple
+
+1. In [Identifiers](https://developer.apple.com/account/resources/identifiers/list),
+   register the App ID `app.ncloud.ncloud`.
+2. In [App Store Connect](https://appstoreconnect.apple.com/apps) accept any
+   pending agreements and create the app with that bundle ID.
+3. Under **Users and Access → Integrations → App Store Connect API**, create a
+   team key with the **Admin** role, which cloud signing needs. Download the
+   `.p8` (only offered once). Note the key ID and issuer ID. The team ID is on
+   the developer account's Membership page.
+4. Run `bash tool/setup_release.sh ios`.
+5. In TestFlight, create an internal group with automatic distribution.
+6. Before the first full release, complete the listing, screenshots, privacy,
+   age rating, price and review account in App Store Connect.
+
+No certificate or profile is needed: Apple holds the distribution certificate.
+
+### Google Play
+
+1. In Google Cloud, enable the **Google Play Android Developer API**, create a
+   service account and download a JSON key for it.
+2. In Play Console **Users and permissions**, invite the service account's email
+   for nCloud with permission to view app information and release to testing
+   tracks and production.
+3. Run `bash tool/setup_release.sh android` with the existing upload keystore.
+4. If closed testing uses a custom track, set the repository variable
+   `PLAY_TESTING_TRACK` to its name. The default closed track is `alpha`. If the
+   default listing language is not `en-US`, set `PLAY_LANGUAGE`.
+
+Full releases fail on Play until Google grants production access.
+
+## Building by hand
+
 Use a clean checkout of the tested commit. Keep the application ID
-`app.ncloud.ncloud` on upgrades. Set the marketing version in `pubspec.yaml`
-and use a new, increasing build number for each upload.
+`app.ncloud.ncloud` on upgrades. Use a new, increasing build number for each
+upload. The workflow numbers builds from 10101 upwards.
 
 ## Automated store checks
 
@@ -28,7 +89,7 @@ platform credential storage and checksums, with no custom content encryption.
 Use Java 17 and Flutter 3.50.1. Configure Play App Signing in Play Console.
 In the build environment set `NCLOUD_UPLOAD_KEYSTORE` (absolute path outside
 the checkout), `NCLOUD_STORE_PASSWORD`, `NCLOUD_UPLOAD_ALIAS` and
-`NCLOUD_KEY_PASSWORD`. Run `bash tool/build_store.sh android BUILD_NUMBER`.
+`NCLOUD_KEY_PASSWORD`. Run `bash tool/build_store.sh android BUILD_NUMBER VERSION`.
 Use `build/app/outputs/bundle/release/app-release.aab` for internal testing.
 Without an upload signer the plain `flutter build appbundle` command is for
 build validation only. The private APK preview uses a different development
@@ -47,10 +108,10 @@ and the user-visible data-sync notification in the review recording.
 
 ## iOS
 
-On a Mac with Apple Developer distribution set up, open `ios/Runner.xcworkspace`,
-select the Runner team's signing settings and register the bundle identifier.
-Run `bash tool/build_store.sh ios BUILD_NUMBER`. Upload the resulting IPA in
-`build/ios/ipa` with Transporter or distribute the archive in Xcode Organizer.
+On a Mac, set `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH`
+(absolute path to the `.p8`, outside the checkout). Run
+`bash tool/build_store.sh ios BUILD_NUMBER VERSION` and upload
+`build/ios/ipa/ncloud.ipa` with Transporter.
 Use TestFlight for device testing; the unsigned CI app is not an installer.
 
 ## Listing and review

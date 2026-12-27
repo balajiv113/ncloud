@@ -23,3 +23,9 @@ ios/Flutter/ephemeral/
 **/xcuserdata/
 **/DerivedData/
 *.env
+
+# Release tooling
+.bundle/
+vendor/bundle/
+fastlane/report.xml
+*.p8
