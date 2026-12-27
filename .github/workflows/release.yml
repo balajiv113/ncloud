@@ -1,0 +1,201 @@
+name: Publish to stores
+
+# Publish a GitHub Release tagged vX.Y.Z to ship it.
+#   Pre-release  -> TestFlight and Play closed testing
+#   Full release -> App Store review and Play production
+# Previews (vX.Y.Z-preview.N) from build.yml never reach the stores.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to upload for testing, such as 1.0.0
+        required: true
+      platform:
+        type: choice
+        options: [both, ios, android]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.release.tag_name, '-preview.')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      track: ${{ steps.plan.outputs.track }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version) }}
+          TRACK: ${{ github.event_name == 'release' && !github.event.release.prerelease && 'production' || 'testing' }}
+        run: |
+          set -euo pipefail
+          if [[ ! $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Use a vX.Y.Z version, such as v1.0.0 (got $TAG)"; exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$sha is not on main. Merge it before releasing."; exit 1
+          fi
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+            --commit "$sha" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            echo "::error::'Build and test' has not passed for $sha. Wait for it, then re-run this workflow."; exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "track=$TRACK" >> "$GITHUB_OUTPUT"
+          echo "### ${TAG} → ${TRACK}" >> "$GITHUB_STEP_SUMMARY"
+
+  ios:
+    needs: plan
+    if: github.event_name == 'release' || inputs.platform != 'android'
+    runs-on: macos-15-intel # Apple silicon runners are short on capacity
+    timeout-minutes: 120
+    environment: store-release
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      TRACK: ${{ needs.plan.outputs.track }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Load App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || { echo "::error::Missing secret $name. See docs/RELEASE.md."; exit 1; }
+          done
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - run: flutter pub get
+      - name: Build and sign
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          ATTEMPT: ${{ github.run_attempt }}
+        # A re-run gets a new number because stores reject repeated ones. The
+        # offset keeps numbers above 295, the last build uploaded by hand.
+        run: bash tool/build_store.sh ios "$((10000 + BUILD_NUMBER * 100 + ATTEMPT))" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ncloud-ios-symbols
+          path: build/ios/archive/Runner.xcarchive/dSYMs
+          retention-days: 90
+      - name: Upload
+        env:
+          RELEASE_NOTES: ${{ github.event.release.body }}
+        run: bundle exec fastlane ios publish
+      - name: Remove key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  android:
+    needs: plan
+    if: github.event_name == 'release' || inputs.platform != 'ios'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: store-release
+    env:
+      TRACK: ${{ needs.plan.outputs.track }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      NCLOUD_UPLOAD_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Load upload keystore
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE PASSWORD NCLOUD_UPLOAD_ALIAS; do
+            [ -n "${!name}" ] || { echo "::error::Missing an ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS secret. See docs/RELEASE.md."; exit 1; }
+          done
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/upload-keystore"
+          echo "NCLOUD_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload-keystore" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: ./.github/actions/android-toolchain
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - run: flutter pub get
+      - name: Build and sign
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          ATTEMPT: ${{ github.run_attempt }}
+          NCLOUD_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NCLOUD_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: bash tool/build_store.sh android "$((10000 + BUILD_NUMBER * 100 + ATTEMPT))" "$VERSION"
+      - name: Verify bundle signature and library alignment
+        run: |
+          jarsigner -verify build/app/outputs/bundle/release/app-release.aab | tee "$RUNNER_TEMP/signature.txt"
+          grep -q 'jar verified' "$RUNNER_TEMP/signature.txt"
+          python3 tool/check_android_alignment.py build/app/outputs/bundle/release/app-release.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ncloud-android-store-bundle
+          path: build/app/outputs/bundle/release/app-release.aab
+          retention-days: 90
+      - name: Upload
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_TESTING_TRACK: ${{ vars.PLAY_TESTING_TRACK }}
+          PLAY_LANGUAGE: ${{ vars.PLAY_LANGUAGE }}
+          RELEASE_NOTES: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ] || { echo "::error::Missing secret PLAY_SERVICE_ACCOUNT_JSON. The signed bundle is attached to this run for a manual upload."; exit 1; }
+          umask 077
+          export PLAY_KEY_PATH="$RUNNER_TEMP/play.json"
+          trap 'rm -f "$PLAY_KEY_PATH"' EXIT
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$PLAY_KEY_PATH"
+          bundle exec fastlane android publish
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload-keystore"

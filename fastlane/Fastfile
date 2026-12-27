@@ -1,0 +1,77 @@
+# Uploads artifacts already built and signed by tool/build_store.sh.
+# TRACK is "testing" (TestFlight, Play closed testing) or "production".
+opt_out_usage
+skip_docs
+
+APP_ID = "app.ncloud.ncloud"
+ROOT = File.expand_path("..", __dir__)
+
+def production?
+  track = ENV.fetch("TRACK")
+  UI.user_error!("TRACK must be testing or production") unless %w[testing production].include?(track)
+  track == "production"
+end
+
+def notes(limit)
+  text = ENV["RELEASE_NOTES"].to_s.gsub("\r\n", "\n").strip
+  text = "Bug fixes and improvements." if text.empty?
+  text[0, limit]
+end
+
+platform :ios do
+  lane :publish do
+    api_key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_filepath: ENV.fetch("ASC_KEY_PATH")
+    )
+    ipa = File.join(ROOT, "build/ios/ipa/ncloud.ipa")
+    if production?
+      upload_to_app_store(
+        api_key: api_key,
+        app_identifier: APP_ID,
+        app_version: ENV.fetch("VERSION"),
+        ipa: ipa,
+        release_notes: { "default" => notes(4000) },
+        skip_screenshots: true,
+        submit_for_review: true,
+        automatic_release: true,
+        submission_information: { add_id_info_uses_idfa: false },
+        # An API key cannot read in-app purchases, and the app has none.
+        precheck_include_in_app_purchases: false,
+        force: true
+      )
+    else
+      upload_to_testflight(
+        api_key: api_key,
+        app_identifier: APP_ID,
+        ipa: ipa,
+        skip_waiting_for_build_processing: true
+      )
+    end
+  end
+end
+
+platform :android do
+  lane :publish do
+    # "alpha" is the API name of Play's default closed testing track.
+    testing_track = ENV["PLAY_TESTING_TRACK"].to_s.empty? ? "alpha" : ENV["PLAY_TESTING_TRACK"]
+    language = ENV["PLAY_LANGUAGE"].to_s.empty? ? "en-US" : ENV["PLAY_LANGUAGE"]
+    metadata = File.join(ROOT, "build/play-metadata")
+    changelogs = File.join(metadata, language, "changelogs")
+    FileUtils.mkdir_p(changelogs)
+    # Play rejects release notes over 500 characters.
+    File.write(File.join(changelogs, "default.txt"), notes(500))
+    upload_to_play_store(
+      package_name: APP_ID,
+      json_key: ENV.fetch("PLAY_KEY_PATH"),
+      aab: File.join(ROOT, "build/app/outputs/bundle/release/app-release.aab"),
+      track: production? ? "production" : testing_track,
+      release_status: "completed",
+      metadata_path: metadata,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+end
