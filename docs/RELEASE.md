@@ -2,25 +2,27 @@
 
 ## Publishing
 
-Merge to `main`, wait for **Build and test** to pass, then publish a GitHub
-Release with a new `vX.Y.Z` tag:
+**Beta:** every push to `main` that passes **Build and test** goes to TestFlight
+and Play closed testing. Betas carry the next patch version, such as 1.0.1, and
+a new build number each time. Play testers see the pull request title.
 
-| GitHub Release | App Store | Google Play |
-| --- | --- | --- |
-| Marked **pre-release** | TestFlight | Closed testing |
-| Full release | Submitted for review, released on approval | Production |
+**Release:** open **Actions → Publish to stores → Run workflow** on `main`.
 
-```
-gh release create v1.0.0 --target main --prerelease --title v1.0.0 --notes "What changed"
-```
+| Choice | Example from 1.0.1 |
+| --- | --- |
+| patch | 1.0.2 |
+| minor | 1.1.0 |
+| major | 2.0.0 |
 
-The release text becomes the App Store and Play release notes (Play keeps the
-first 500 characters); TestFlight builds carry none. The tag sets the version;
-the build number is generated. To retry a store, use **Re-run failed jobs**.
-Use a new version after the App Store has released one. Changing a pre-release
-into a full release does not publish it: create a new version instead.
-**Actions → Publish to stores → Run workflow** uploads a testing build of
-`main` without a release. `vX.Y.Z-preview.N` releases never reach the stores.
+It raises the version, builds the latest `main`, sends Android to Play production
+and iOS to App Store review (released on approval), then tags the commit and
+creates the GitHub Release `vX.Y.Z`. That tag is the record of the last version,
+so do not create `vX.Y.Z` tags by hand. `vX.Y.Z-preview.N` tags are ignored.
+
+If one store fails, use **Re-run failed jobs**: it keeps the version. The tag is
+only created once every chosen store has succeeded. Release notes default to
+"Bug fixes and improvements." and Play keeps the first 500 characters.
+TestFlight builds carry none.
 
 ## One-time setup
 
@@ -40,7 +42,7 @@ write access to the repository.
    the developer account's Membership page.
 4. Run `bash tool/setup_release.sh ios`.
 5. In TestFlight, create an internal group with automatic distribution.
-6. Before the first full release, complete the listing, screenshots, privacy,
+6. Before the first release, complete the listing, screenshots, privacy,
    age rating, price and review account in App Store Connect.
 
 No certificate or profile is needed: Apple holds the distribution certificate.
@@ -56,8 +58,6 @@ No certificate or profile is needed: Apple holds the distribution certificate.
 4. If closed testing uses a custom track, set the repository variable
    `PLAY_TESTING_TRACK` to its name. The default closed track is `alpha`. If the
    default listing language is not `en-US`, set `PLAY_LANGUAGE`.
-
-Full releases fail on Play until Google grants production access.
 
 ## Building by hand
 
