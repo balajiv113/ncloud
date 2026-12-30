@@ -1,28 +1,75 @@
 # Store release
 
-## Publishing
+## Release process
 
-**Beta:** every push to `main` that passes **Build and test** goes to TestFlight
-and Play closed testing. Betas carry the next patch version, such as 1.0.1, and
-a new build number each time. Play testers see the pull request title.
+1. **Change.** Open a pull request. If users will notice the change, update
+   `WHATS_NEW.md` in it. The title is what beta testers read.
+2. **Beta.** Merge. Once **Build and test** passes, `main` goes to TestFlight and
+   Play closed testing with the next patch version and a new build number.
+3. **Check.** Install the beta over the store version on a real iPhone and Android
+   phone. Try sign-in, Photos, Albums, Drive, one upload and one backup.
+4. **Prepare.** Read `WHATS_NEW.md` once more. Confirm the demo server and the
+   `reviewer` login work from outside your network: both stores use them.
+5. **Release.** On `main`, open **Actions → Publish to stores → Run workflow** and
+   choose the version bump and the stores.
+6. **Review.** Both stores review every update. It goes live when approved, or
+   waits for **Publish** if Managed publishing is on in Play Console.
+7. **Follow up.** Watch crashes and reviews for a few days. The next change
+   replaces the text in `WHATS_NEW.md`.
 
-**Release:** open **Actions → Publish to stores → Run workflow** on `main`.
+| Bump | Use it for | From 1.0.1 |
+| --- | --- | --- |
+| patch | Fixes and small improvements | 1.0.2 |
+| minor | New features | 1.1.0 |
+| major | A redesign, or changes people must prepare for | 2.0.0 |
 
-| Choice | Example from 1.0.1 |
-| --- | --- |
-| patch | 1.0.2 |
-| minor | 1.1.0 |
-| major | 2.0.0 |
+The workflow raises the version, builds the latest `main`, sends it to the chosen
+stores, then tags the commit and creates the GitHub Release. Those releases are
+the changelog. Never create `vX.Y.Z` tags or edit the version by hand;
+`vX.Y.Z-preview.N` tags are ignored.
 
-It raises the version, builds the latest `main`, sends Android to Play production
-and iOS to App Store review (released on approval), then tags the commit and
-creates the GitHub Release `vX.Y.Z`. That tag is the record of the last version,
-so do not create `vX.Y.Z` tags by hand. `vX.Y.Z-preview.N` tags are ignored.
+**If something goes wrong**
 
-If one store fails, use **Re-run failed jobs**: it keeps the version. The tag is
-only created once every chosen store has succeeded. Release notes default to
-"Bug fixes and improvements." and Play keeps the first 500 characters.
-TestFlight builds carry none.
+- One store failed: use **Re-run failed jobs**, which keeps the version. The tag
+  is only created once every chosen store has succeeded.
+- A store rejected it: fix the cause. If the app itself must change, release a new
+  patch version. The live version stays available.
+- A bad version is live: stores cannot go back. Release a fix as a new patch, and
+  ask Apple for an expedited review if it is serious.
+- Releasing the same changes to the other store later: tick **Allow the last
+  What's new text again**.
+
+## What's new
+
+`WHATS_NEW.md` is the only source for the App Store and Play text and the GitHub
+Release. Use these sections in this order and leave out empty ones:
+
+```markdown
+## New
+
+- Shared with you: albums other people share now have their own section
+
+## Improved
+
+- Large videos continue where they stopped after a lost connection
+
+## Fixed
+
+- Album covers no longer go missing after a refresh
+```
+
+- Write what people can now do or what works again, in plain words. No class
+  names, ticket numbers or server internals.
+- One line for each change, at most 100 characters, most important first, without
+  a final full stop. No links, emoji or formatting.
+- At most 500 characters in total, which is Google Play's limit.
+- Mention a server type only when the change is limited to it.
+- Do not list work users cannot see. If there is nothing else, use
+  "Small fixes and stability improvements" under **Fixed**.
+
+`python3 tool/whats_new.py` checks the format and prints the store text. Pull
+requests run it too, and a release stops if the text is unchanged since the last one.
+TestFlight builds carry no notes.
 
 ## One-time setup
 
