@@ -4,8 +4,9 @@
 
 1. **Change.** Open a pull request. If users will notice the change, update
    `WHATS_NEW.md` in it. The title is what beta testers read.
-2. **Beta.** Merge. Once **Build and test** passes, `main` goes to TestFlight and
-   Play closed testing with the next patch version and a new build number.
+2. **Beta.** Merge. Once **Build and test** passes, `main` goes to the public
+   TestFlight link and Play open testing with the next patch version and a new
+   build number. Anyone can join; nobody needs an invitation.
 3. **Check.** Install the beta over the store version on a real iPhone and Android
    phone. Try sign-in, Photos, Albums, Drive, one upload and one backup.
 4. **Prepare.** Read `WHATS_NEW.md` once more. Confirm the demo server and the
@@ -69,7 +70,16 @@ Release. Use these sections in this order and leave out empty ones:
 
 `python3 tool/whats_new.py` checks the format and prints the store text. Pull
 requests run it too, and a release stops if the text is unchanged since the last one.
-TestFlight builds carry no notes.
+
+Beta testers see the pull request title instead, on both stores.
+
+## Open testing
+
+- Both stores review betas before testers get them. Apple mainly reviews the first
+  build of each version. If a newer build arrives during that review, it takes over
+  and the older one expires.
+- Anyone can install a beta, so `main` must always be fit for the public.
+- Someone who joined gets every later beta, and store releases when those are newer.
 
 ## One-time setup
 
@@ -88,7 +98,10 @@ write access to the repository.
    `.p8` (only offered once). Note the key ID and issuer ID. The team ID is on
    the developer account's Membership page.
 4. Run `bash tool/setup_release.sh ios`.
-5. In TestFlight, create an internal group with automatic distribution.
+5. In TestFlight, fill in **Test Information**: description, feedback email, review
+   contact and the demo login. Create an external group named `Public beta` and turn
+   on its public link. For another name, set the repository variable
+   `TESTFLIGHT_GROUP`.
 6. Before the first release, complete the listing, screenshots, privacy,
    age rating, price and review account in App Store Connect.
 
@@ -102,8 +115,9 @@ No certificate or profile is needed: Apple holds the distribution certificate.
    for nCloud with permission to view app information and release to testing
    tracks and production.
 3. Run `bash tool/setup_release.sh android` with the existing upload keystore.
-4. If closed testing uses a custom track, set the repository variable
-   `PLAY_TESTING_TRACK` to its name. The default closed track is `alpha`. If the
+4. Under **Testing → Open testing**, choose the countries and enter a feedback
+   address. Betas go to this track; set the repository variable
+   `PLAY_TESTING_TRACK` to use another, such as `alpha` for closed testing. If the
    default listing language is not `en-US`, set `PLAY_LANGUAGE`.
 
 ## Building by hand

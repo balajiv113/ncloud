@@ -1,6 +1,6 @@
 name: Publish to stores
 
-# Every push to main that passes "Build and test" -> TestFlight and Play closed testing
+# Every push to main that passes "Build and test" -> public TestFlight link and Play open testing
 # Run workflow (choose patch, minor or major)     -> App Store review and Play production
 on:
   workflow_run:
@@ -150,6 +150,7 @@ jobs:
       - name: Upload
         env:
           RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
+          TESTFLIGHT_GROUP: ${{ vars.TESTFLIGHT_GROUP }}
         run: bundle exec fastlane ios publish
       - name: Remove key
         if: always()

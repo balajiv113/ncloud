@@ -1,5 +1,5 @@
 # Uploads artifacts already built and signed by tool/build_store.sh.
-# TRACK is "testing" (TestFlight, Play closed testing) or "production".
+# TRACK is "testing" (public TestFlight link, Play open testing) or "production".
 opt_out_usage
 skip_docs
 
@@ -16,6 +16,16 @@ def notes(limit)
   text = ENV["RELEASE_NOTES"].to_s.gsub("\r\n", "\n").strip
   text = "Bug fixes and improvements." if text.empty?
   text[0, limit]
+end
+
+# Without this check a missing group would upload a build that no tester gets.
+def public_testflight_group
+  name = ENV["TESTFLIGHT_GROUP"].to_s.empty? ? "Public beta" : ENV["TESTFLIGHT_GROUP"]
+  group = Spaceship::ConnectAPI::App.find(APP_ID).get_beta_groups.find { |g| g.name == name }
+  unless group && !group.is_internal_group && group.public_link_enabled
+    UI.user_error!("TestFlight needs an external group named '#{name}' with its public link on. See docs/RELEASE.md.")
+  end
+  name
 end
 
 platform :ios do
@@ -46,7 +56,12 @@ platform :ios do
         api_key: api_key,
         app_identifier: APP_ID,
         ipa: ipa,
-        skip_waiting_for_build_processing: true
+        distribute_external: true,
+        groups: [public_testflight_group],
+        changelog: notes(4000),
+        # Apple reviews one build of a version at a time, so the newest takes over.
+        reject_build_waiting_for_review: true,
+        wait_processing_timeout_duration: 3600
       )
     end
   end
@@ -54,8 +69,8 @@ end
 
 platform :android do
   lane :publish do
-    # "alpha" is the API name of Play's default closed testing track.
-    testing_track = ENV["PLAY_TESTING_TRACK"].to_s.empty? ? "alpha" : ENV["PLAY_TESTING_TRACK"]
+    # "beta" is the API name of Play's open testing track.
+    testing_track = ENV["PLAY_TESTING_TRACK"].to_s.empty? ? "beta" : ENV["PLAY_TESTING_TRACK"]
     language = ENV["PLAY_LANGUAGE"].to_s.empty? ? "en-US" : ENV["PLAY_LANGUAGE"]
     metadata = File.join(ROOT, "build/play-metadata")
     changelogs = File.join(metadata, language, "changelogs")
