@@ -34,6 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tool/check_stores.sh
+      - run: python3 tool/whats_new.py
 
   checks:
     runs-on: ubuntu-24.04

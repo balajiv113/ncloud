@@ -1,27 +1,35 @@
 name: Publish to stores
 
-# Publish a GitHub Release tagged vX.Y.Z to ship it.
-#   Pre-release  -> TestFlight and Play closed testing
-#   Full release -> App Store review and Play production
-# Previews (vX.Y.Z-preview.N) from build.yml never reach the stores.
+# Every push to main that passes "Build and test" -> public TestFlight link and Play open testing
+# Run workflow (choose patch, minor or major)     -> App Store review and Play production
 on:
-  release:
-    types: [published]
+  workflow_run:
+    workflows: [Build and test]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
-      version:
-        description: Version to upload for testing, such as 1.0.0
-        required: true
-      platform:
+      bump:
+        description: Which part of the version to raise
         type: choice
-        options: [both, ios, android]
+        options: [patch, minor, major]
+        default: patch
+      platform:
+        description: Stores to release to
+        type: choice
+        options: [both, android, ios]
         default: both
+      reuse_notes:
+        description: Allow the last What's new text again (same changes, other store)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Only the newest waiting beta is kept. A beta never displaces a release.
 concurrency:
-  group: store-release
+  group: store-${{ github.event_name == 'workflow_dispatch' && 'release' || 'beta' }}
   cancel-in-progress: false
 
 env:
@@ -29,46 +37,68 @@ env:
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.release.tag_name, '-preview.')
+    # The push check keeps out pull requests from forks with a branch named main.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     outputs:
+      sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
       track: ${{ steps.plan.outputs.track }}
+      notes: ${{ steps.plan.outputs.notes }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version) }}
-          TRACK: ${{ github.event_name == 'release' && !github.event.release.prerelease && 'production' || 'testing' }}
+          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump || 'patch' }}
+          REUSE_NOTES: ${{ inputs.reuse_notes }}
         run: |
           set -euo pipefail
-          if [[ ! $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Use a vX.Y.Z version, such as v1.0.0 (got $TAG)"; exit 1
-          fi
           sha=$(git rev-parse HEAD)
           if ! git merge-base --is-ancestor "$sha" origin/main; then
-            echo "::error::$sha is not on main. Merge it before releasing."; exit 1
+            echo "::error::$sha is not on main. Run this workflow from main."; exit 1
           fi
-          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
-            --commit "$sha" --status success --json databaseId --jq length)
-          if [ "$passed" = 0 ]; then
-            echo "::error::'Build and test' has not passed for $sha. Wait for it, then re-run this workflow."; exit 1
+          track=testing
+          if [ "$EVENT" = workflow_dispatch ]; then
+            track=production
+            passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+              --commit "$sha" --status success --json databaseId --jq length)
+            if [ "$passed" = 0 ]; then
+              echo "::error::'Build and test' has not passed for $sha. Wait for it, then re-run this workflow."; exit 1
+            fi
+            last=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+            [ "$REUSE_NOTES" != true ] || last=
+            notes=$(python3 tool/whats_new.py --changed-since "$last")
+          else
+            # Testers see the pull request title, or the commit subject.
+            notes=$(git log -1 --format=%b)
+            [[ $(git log -1 --format=%s) == 'Merge pull request'* && -n $notes ]] || notes=$(git log -1 --format=%s)
+            notes=${notes%%$'\n'*}
           fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "track=$TRACK" >> "$GITHUB_OUTPUT"
-          echo "### ${TAG} → ${TRACK}" >> "$GITHUB_STEP_SUMMARY"
+          version=$(bash tool/next_version.sh "$BUMP")
+          {
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "track=$track"
+            end=$(openssl rand -hex 16)
+            printf 'notes<<%s\n%s\n%s\n' "$end" "$notes" "$end"
+          } >> "$GITHUB_OUTPUT"
+          printf '### %s → %s\n\n%s\n' "$version" "$track" "$notes" >> "$GITHUB_STEP_SUMMARY"
 
   ios:
     needs: plan
-    if: github.event_name == 'release' || inputs.platform != 'android'
+    if: inputs.platform != 'android'
     runs-on: macos-15-intel # Apple silicon runners are short on capacity
     timeout-minutes: 120
     environment: store-release
@@ -82,6 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Load App Store Connect key
         env:
@@ -118,7 +149,8 @@ jobs:
           retention-days: 90
       - name: Upload
         env:
-          RELEASE_NOTES: ${{ github.event.release.body }}
+          RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
+          TESTFLIGHT_GROUP: ${{ vars.TESTFLIGHT_GROUP }}
         run: bundle exec fastlane ios publish
       - name: Remove key
         if: always()
@@ -126,7 +158,7 @@ jobs:
 
   android:
     needs: plan
-    if: github.event_name == 'release' || inputs.platform != 'ios'
+    if: inputs.platform != 'ios'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     environment: store-release
@@ -137,6 +169,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Load upload keystore
         env:
@@ -187,7 +220,7 @@ jobs:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_TESTING_TRACK: ${{ vars.PLAY_TESTING_TRACK }}
           PLAY_LANGUAGE: ${{ vars.PLAY_LANGUAGE }}
-          RELEASE_NOTES: ${{ github.event.release.body }}
+          RELEASE_NOTES: ${{ needs.plan.outputs.notes }}
         run: |
           set -euo pipefail
           [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ] || { echo "::error::Missing secret PLAY_SERVICE_ACCOUNT_JSON. The signed bundle is attached to this run for a manual upload."; exit 1; }
@@ -199,3 +232,27 @@ jobs:
       - name: Remove keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/upload-keystore"
+
+  tag:
+    needs: [plan, ios, android]
+    # A store left out on purpose is skipped; a failed one stops the tag, so
+    # "Re-run failed jobs" finishes the same version.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.track == 'production' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Tag the released commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 tool/whats_new.py --markdown > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes --latest

@@ -1,26 +1,85 @@
 # Store release
 
-## Publishing
+## Release process
 
-Merge to `main`, wait for **Build and test** to pass, then publish a GitHub
-Release with a new `vX.Y.Z` tag:
+1. **Change.** Open a pull request. If users will notice the change, update
+   `WHATS_NEW.md` in it. The title is what beta testers read.
+2. **Beta.** Merge. Once **Build and test** passes, `main` goes to the public
+   TestFlight link and Play open testing with the next patch version and a new
+   build number. Anyone can join; nobody needs an invitation.
+3. **Check.** Install the beta over the store version on a real iPhone and Android
+   phone. Try sign-in, Photos, Albums, Drive, one upload and one backup.
+4. **Prepare.** Read `WHATS_NEW.md` once more. Confirm the demo server and the
+   `reviewer` login work from outside your network: both stores use them.
+5. **Release.** On `main`, open **Actions → Publish to stores → Run workflow** and
+   choose the version bump and the stores.
+6. **Review.** Both stores review every update. It goes live when approved, or
+   waits for **Publish** if Managed publishing is on in Play Console.
+7. **Follow up.** Watch crashes and reviews for a few days. The next change
+   replaces the text in `WHATS_NEW.md`.
 
-| GitHub Release | App Store | Google Play |
+| Bump | Use it for | From 1.0.1 |
 | --- | --- | --- |
-| Marked **pre-release** | TestFlight | Closed testing |
-| Full release | Submitted for review, released on approval | Production |
+| patch | Fixes and small improvements | 1.0.2 |
+| minor | New features | 1.1.0 |
+| major | A redesign, or changes people must prepare for | 2.0.0 |
 
-```
-gh release create v1.0.0 --target main --prerelease --title v1.0.0 --notes "What changed"
+The workflow raises the version, builds the latest `main`, sends it to the chosen
+stores, then tags the commit and creates the GitHub Release. Those releases are
+the changelog. Never create `vX.Y.Z` tags or edit the version by hand;
+`vX.Y.Z-preview.N` tags are ignored.
+
+**If something goes wrong**
+
+- One store failed: use **Re-run failed jobs**, which keeps the version. The tag
+  is only created once every chosen store has succeeded.
+- A store rejected it: fix the cause. If the app itself must change, release a new
+  patch version. The live version stays available.
+- A bad version is live: stores cannot go back. Release a fix as a new patch, and
+  ask Apple for an expedited review if it is serious.
+- Releasing the same changes to the other store later: tick **Allow the last
+  What's new text again**.
+
+## What's new
+
+`WHATS_NEW.md` is the only source for the App Store and Play text and the GitHub
+Release. Use these sections in this order and leave out empty ones:
+
+```markdown
+## New
+
+- Shared with you: albums other people share now have their own section
+
+## Improved
+
+- Large videos continue where they stopped after a lost connection
+
+## Fixed
+
+- Album covers no longer go missing after a refresh
 ```
 
-The release text becomes the App Store and Play release notes (Play keeps the
-first 500 characters); TestFlight builds carry none. The tag sets the version;
-the build number is generated. To retry a store, use **Re-run failed jobs**.
-Use a new version after the App Store has released one. Changing a pre-release
-into a full release does not publish it: create a new version instead.
-**Actions → Publish to stores → Run workflow** uploads a testing build of
-`main` without a release. `vX.Y.Z-preview.N` releases never reach the stores.
+- Write what people can now do or what works again, in plain words. No class
+  names, ticket numbers or server internals.
+- One line for each change, at most 100 characters, most important first, without
+  a final full stop. No links, emoji or formatting.
+- At most 500 characters in total, which is Google Play's limit.
+- Mention a server type only when the change is limited to it.
+- Do not list work users cannot see. If there is nothing else, use
+  "Small fixes and stability improvements" under **Fixed**.
+
+`python3 tool/whats_new.py` checks the format and prints the store text. Pull
+requests run it too, and a release stops if the text is unchanged since the last one.
+
+Beta testers see the pull request title instead, on both stores.
+
+## Open testing
+
+- Both stores review betas before testers get them. Apple mainly reviews the first
+  build of each version. If a newer build arrives during that review, it takes over
+  and the older one expires.
+- Anyone can install a beta, so `main` must always be fit for the public.
+- Someone who joined gets every later beta, and store releases when those are newer.
 
 ## One-time setup
 
@@ -39,8 +98,11 @@ write access to the repository.
    `.p8` (only offered once). Note the key ID and issuer ID. The team ID is on
    the developer account's Membership page.
 4. Run `bash tool/setup_release.sh ios`.
-5. In TestFlight, create an internal group with automatic distribution.
-6. Before the first full release, complete the listing, screenshots, privacy,
+5. In TestFlight, fill in **Test Information**: description, feedback email, review
+   contact and the demo login. Create an external group named `Public beta` and turn
+   on its public link. For another name, set the repository variable
+   `TESTFLIGHT_GROUP`.
+6. Before the first release, complete the listing, screenshots, privacy,
    age rating, price and review account in App Store Connect.
 
 No certificate or profile is needed: Apple holds the distribution certificate.
@@ -53,11 +115,10 @@ No certificate or profile is needed: Apple holds the distribution certificate.
    for nCloud with permission to view app information and release to testing
    tracks and production.
 3. Run `bash tool/setup_release.sh android` with the existing upload keystore.
-4. If closed testing uses a custom track, set the repository variable
-   `PLAY_TESTING_TRACK` to its name. The default closed track is `alpha`. If the
+4. Under **Testing → Open testing**, choose the countries and enter a feedback
+   address. Betas go to this track; set the repository variable
+   `PLAY_TESTING_TRACK` to use another, such as `alpha` for closed testing. If the
    default listing language is not `en-US`, set `PLAY_LANGUAGE`.
-
-Full releases fail on Play until Google grants production access.
 
 ## Building by hand
 

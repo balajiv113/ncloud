@@ -32,7 +32,17 @@ final class RunnerUITests: XCTestCase {
       XCTFail("Integration Photos permission button is not hittable.\n\(app.debugDescription)")
       return
     }
-    permission.tap()
+    // A slow machine can lose a tap while the first screen settles. The fixture
+    // changes its title as soon as it gets one, so this never asks twice.
+    let untouched = app.staticTexts["Mobile integration"]
+    for _ in 1...5 {
+      permission.tap()
+      if untouched.waitForNonExistence(timeout: 5) { break }
+    }
+    guard !untouched.exists else {
+      XCTFail("The Photos permission button did not respond to five taps.\n\(app.debugDescription)")
+      return
+    }
 
     let ready = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "Photos access ready")).firstMatch
